@@ -12,6 +12,9 @@ const engine = process.env.BROWSER_ENGINE || (platform === 'ios' ? 'webkit' : 'c
 process.env.BROWSER_ENGINE = engine;
 const { launchBrowser } = require('./browser-test-engine.cjs');
 const assetRoot = path.join(root, platform === 'ios' ? 'ios/App/App/public' : 'android/app/src/main/assets/public');
+const nativeBuildSource = fs.readFileSync(path.join(root, platform === 'ios' ? 'ios/App/App.xcodeproj/project.pbxproj' : 'android/app/build.gradle'), 'utf8');
+const nativeBuild = nativeBuildSource.match(platform === 'ios' ? /CURRENT_PROJECT_VERSION\s*=\s*(\d+)/ : /versionCode\s+(\d+)/)?.[1];
+assert.ok(nativeBuild, 'Layout fixtures require the current native build');
 const output = path.join(root, 'output/mobile-qa', platform + '-' + engine);
 const routeSource = fs.readFileSync(path.join(root, 'app.js'), 'utf8').split('  const pages = {')[1].split('\n  };')[0];
 const routes = [...routeSource.matchAll(/^\s+(\w+):/gm)].map(m => m[1]);
@@ -64,14 +67,14 @@ const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css
         : fs.readFileSync(file);
       return route.fulfill({ body, contentType: mime[path.extname(file)] || 'application/octet-stream' });
     });
-    await context.addInitScript(({ platform }) => {
+    await context.addInitScript(({ platform, nativeBuild }) => {
       window.mobileUi = { listeners: {}, pushListeners: {}, minimizeCount: 0 };
-      const App = { getInfo: async () => ({ build: platform === 'ios' ? '134' : '17' }), getLaunchUrl: async () => ({}), addListener: async (n, f) => { mobileUi.listeners[n] = f; return { remove() {} }; }, minimizeApp: async () => { mobileUi.minimizeCount++; } };
+      const App = { getInfo: async () => ({ build: nativeBuild }), getLaunchUrl: async () => ({}), addListener: async (n, f) => { mobileUi.listeners[n] = f; return { remove() {} }; }, minimizeApp: async () => { mobileUi.minimizeCount++; } };
       const bars = { setTheme: async () => {}, getDisplayMetrics: async () => ({}), addListener: async (n, f) => { mobileUi.listeners[n] = f; f({ visible: false }); return { remove() {} }; } };
       const push = { checkPermissions: async () => ({ receive: 'denied' }), requestPermissions: async () => ({ receive: 'denied' }), addListener: async (n, f) => { mobileUi.pushListeners[n] = f; return { remove() {} }; }, register: async () => {}, unregister: async () => {} };
       const plugins = { App, TurtleAndroidWindow: bars, PushNotifications: push, TurtleAndroidPush: push };
       window.Capacitor = { isNativePlatform: () => true, getPlatform: () => platform, Plugins: plugins, registerPlugin: n => plugins[n] || {} };
-    }, { platform });
+    }, { platform, nativeBuild });
     const page = await context.newPage();
     page.on('pageerror', e => errors.push(e.message));
     await page.goto('https://mobile.test/?skipIntro=1');

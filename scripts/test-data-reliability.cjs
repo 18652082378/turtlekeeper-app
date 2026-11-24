@@ -183,7 +183,8 @@ async function main() {
       await checkEverywhere(field, await snapshot(b, field));
       // One device deletes offline while the other creates a different record.
       await setOffline(contexts[0], true);
-      await a.evaluate(({ field, id }) => setState({ [field]: state[field].filter(r => r.id !== id) }), { field, id: record.id });
+      await a.evaluate(({ field, id }) => setState({ [field]: state[field].filter(r => r.id !== id) },
+        { archiveRemovalIds: field === "turtles" ? [id] : [] }), { field, id: record.id });
       const other = { ...record, id: record.id + '-other', title: '另一条', name: '另一条' };
       await b.evaluate(({ field, other }) => setState({ [field]: [...state[field], other] }), { field, other }); await settled(b);
       await a.reload(); await setOffline(contexts[0], false); await a.evaluate(() => window.dispatchEvent(new Event('online'))); await settled(a);

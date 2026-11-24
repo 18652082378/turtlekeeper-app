@@ -373,7 +373,7 @@ async function main() {
     assert.deepEqual(partialSave.data.memos, savedWithRevision.data.memos, 'omitted reminders survive a partial save');
     await request('/api/account/save', { ...auth(modern), baseDataRevision: partialSave.dataRevision, data: { turtles: null } }, { status: 400 });
     const staleArchive = await request('/api/account/save', { ...auth(modern), data: { turtles: [{ id: 'replacement', code: '旧端档案' }] } }, { status: 409 });
-    assert.equal(staleArchive.json.code, 'ACCOUNT_DATA_CONFLICT');
+    assert.equal(staleArchive.json.code, 'ARCHIVE_REMOVAL_NOT_CONFIRMED');
     assert.deepEqual((await request('/api/account/load', auth(modern))).json.user.data, partialSave.data);
 
     const privateCode = "CUS-" + crypto.randomUUID();

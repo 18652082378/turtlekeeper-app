@@ -35,7 +35,8 @@
     "verify:backup": "node scripts/restore-server-backup.js",
     "cap:add:ios": "npm run build && npx cap add ios",
     "cap:sync:ios": "npm run build && npx cap sync ios && node scripts/configure-ios-local-plugins.js",
-    "cap:open:ios": "npm run build && npx cap open ios"
+    "cap:open:ios": "npm run build && npx cap open ios",
+    "test:archive-protection": "node scripts/test-archive-removal-protocol.cjs && node scripts/test-archive-removal-installer.cjs && node scripts/test-archive-removal-client.cjs"
   },
   "dependencies": {
     "@capacitor/android": "8.4.0",

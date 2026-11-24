@@ -33,6 +33,7 @@ if (!args.includes('--prepare-only')) {
     'scripts/test-publish-navigation-boundaries.cjs', 'scripts/test-module-loading.cjs', 'scripts/test-account-sync-races.js',
     'scripts/test-feed-loading-recovery.js', 'scripts/test-notification-summary.js',
     'scripts/test-api-workflows.js', 'scripts/test-mysql-records.js', 'scripts/test-mysql-record-api.js',
+    'scripts/test-archive-removal-protocol.cjs', 'scripts/test-archive-removal-installer.cjs',
     'scripts/test-production-sms-policy.cjs',
     'scripts/test-team-space.js', 'scripts/test-team-breeding.cjs', 'scripts/test-team-visibility.cjs',
     'scripts/test-reliability-guards.cjs', 'scripts/test-backup-storage.cjs', 'scripts/test-backup-restore.js', 'scripts/test-postrelease-server-audit.cjs',
@@ -80,6 +81,10 @@ if (!args.includes('--prepare-only')) {
     try { run('scripts/test-community-page-polish.cjs', ['--bundle'], { BROWSER_ENGINE: platform === 'ios' ? 'webkit' : 'chromium' }); }
     catch (e) { failures.push(e.message); }
     try { run('scripts/test-community-release-138.cjs', [], { BROWSER_ENGINE: platform === 'ios' ? 'webkit' : 'chromium' }); }
+    catch (e) { failures.push(e.message); }
+    try { run('scripts/test-archive-filter-scroll.cjs', [], { BROWSER_ENGINE: platform === 'ios' ? 'webkit' : 'chromium' }); }
+    catch (e) { failures.push(e.message); }
+    try { run('scripts/test-archive-removal-client.cjs', [], { BROWSER_ENGINE: platform === 'ios' ? 'webkit' : 'chromium' }); }
     catch (e) { failures.push(e.message); }
     try { run('scripts/test-archive-save-recovery.cjs', [], { BROWSER_ENGINE: platform === 'ios' ? 'webkit' : 'chromium' }); }
     catch (e) { failures.push(e.message); }

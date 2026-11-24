@@ -41,6 +41,7 @@ function device() {
   };
   ctx.setState = patch => { ctx.localRenders++; Object.assign(ctx.state, patch); };
   vm.createContext(ctx);
+  vm.runInContext(source.slice(source.indexOf("function archiveRemovalIds("), source.indexOf("function pendingCloudSnapshot(")), ctx);
   vm.runInContext(source.slice(source.indexOf('function accountSyncSignature('), source.indexOf('async function startCloudSessionHydration(')), ctx);
   return ctx;
 }

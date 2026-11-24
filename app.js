@@ -686,6 +686,22 @@ function readPendingCloudDataFromStorage(phone) {
   return pending?.phone === phone && (saved?.loggedInPhone !== phone || saved?.pendingCloudChange !== false) ? pending : null;
 }
 
+function archiveRemovalIds(source = state) {
+  return [...new Set((Array.isArray(source.pendingArchiveRemovalIds) ? source.pendingArchiveRemovalIds : []).filter(id => typeof id === "string" && id))];
+}
+
+function withArchiveRemovalIntent(before, patch, explicitIds = []) {
+  if (Object.hasOwn(patch, "loggedInPhone") && patch.loggedInPhone !== before.loggedInPhone) {
+    return { ...patch, pendingArchiveRemovalIds: patch.pendingArchiveRemovalIds || [] };
+  }
+  if (!Object.hasOwn(patch, "turtles")) return patch;
+  const remaining = new Set((patch.turtles || []).map(item => String(item.id)));
+  const existing = new Set((before.turtles || []).map(item => String(item.id)));
+  const ids = [...archiveRemovalIds({ pendingArchiveRemovalIds: patch.pendingArchiveRemovalIds ?? before.pendingArchiveRemovalIds }),
+    ...explicitIds.filter(id => existing.has(String(id))).map(String)];
+  return { ...patch, pendingArchiveRemovalIds: [...new Set(ids)].filter(id => !remaining.has(id)) };
+}
+
 function pendingCloudSnapshot(source, localWrite, data = accountDataSnapshot(source)) {
   return {
     phone: source.loggedInPhone,
@@ -694,6 +710,7 @@ function pendingCloudSnapshot(source, localWrite, data = accountDataSnapshot(sou
     data,
     baseUpdatedAt: source.cloudAccountUpdatedAt || "",
     baseDataRevision: source.cloudAccountDataRevision || "",
+    archiveRemovalIds: archiveRemovalIds(source),
     baseSnapshot: source.cloudMergeBase?.phone === source.loggedInPhone
       && source.cloudMergeBase.revision === source.cloudAccountDataRevision ? source.cloudMergeBase : null,
     conflict: source.cloudSyncConflict?.phone === source.loggedInPhone ? source.cloudSyncConflict : null,
@@ -761,6 +778,7 @@ function restorePendingCloudData() {
     cloudAccountDataRevision: restored.baseDataRevision || "",
     cloudSyncConflict: restored.conflict || null,
     cloudMergeBase: restored.baseSnapshot || null,
+    pendingArchiveRemovalIds: restored.archiveRemovalIds || [],
     accountName: restored.accountName || state.accountName,
     accountAvatar: restored.accountAvatar ?? state.accountAvatar
   };
@@ -1101,6 +1119,7 @@ function saveState(options = {}) {
       cloudAccountDataRevision: state.cloudAccountDataRevision || "",
       cloudSyncConflict: state.cloudSyncConflict || null,
       cloudMergeBase: state.cloudMergeBase || null,
+      pendingArchiveRemovalIds: archiveRemovalIds(state),
       pendingCloudChange: Boolean(pending),
       localWrite,
       registeredUsers: storageUsers,
@@ -1194,6 +1213,17 @@ function restoreVisibleFormInputs(forms) {
 }
 
 function setState(patch, options = {}) {
+  patch = withArchiveRemovalIntent(state, patch, options.archiveRemovalIds || []);
+  const sameAccount = !Object.hasOwn(patch, "loggedInPhone") || patch.loggedInPhone === state.loggedInPhone;
+  if (state.loggedInPhone && sameAccount && Object.hasOwn(patch, "turtles") && !options.cloudSnapshot) {
+    const nextIds = new Set((patch.turtles || []).map(item => String(item.id)));
+    const explicitIds = new Set(archiveRemovalIds(patch));
+    if ((state.turtles || []).some(item => item?.id && !nextIds.has(String(item.id)) && !explicitIds.has(String(item.id)))) {
+      console.warn("Blocked an account patch without explicit archive removal intent");
+      toast("检测到未确认的档案移除，已保留原记录，请重试或联系管理员");
+      return false;
+    }
+  }
   const patchChangesState = Object.keys(patch).some(key => !Object.is(state[key], patch[key]));
   const visibleDataChanged = navigationDataKeys(state.page).some(key => Object.hasOwn(patch, key) && patch[key] !== state[key]);
   if ((Object.hasOwn(patch, "loggedInPhone") && patch.loggedInPhone !== state.loggedInPhone) ||
@@ -6048,7 +6078,7 @@ function submitTurtleBatchMovement(event) {
   const locallySaved = saveWithDeferredImages({ ...data, page: ledgerContext ? "ledger" : remaining ? "turtleDetail" : "home", selectedTurtleId: remaining?.id || "",
     ...(ledgerContext ? { ledgerTab: type, ledgerDraftType: "", ledgerDraftTurtleId: "", ledgerDraftPhoto: "", ledgerDraftForm: {} } : {}),
     updatingTurtleId: "", turtleDetailDraftId: "", turtleDetailDraft: null, updateDraftPhoto: "",
-    activityLogs: [log, ...(state.activityLogs || [])] }, []);
+    activityLogs: [log, ...(state.activityLogs || [])] }, [], { archiveRemovalIds: type === "sold" ? [...chosenIds] : [] });
   if (locallySaved === false) return;
   toast(`已记录${type === "sold" ? "售出" : "损耗"} ${count} 只，龟池数量已同步`);
 }
@@ -6794,11 +6824,11 @@ function submitCareRecord(event) {
     turtleRefs, sourceMemoId: draft.sourceMemoId || "",
     note: String(draft.note || "").trim().slice(0, 1000), createdAt: existing ? existing.createdAt || "" : now, updatedAt: now };
   const careRecords = existing ? state.careRecords.map(row => row.id === existing.id ? record : row) : [record, ...(state.careRecords || [])];
-  setState({ careRecords,
+  const locallySaved = setState({ careRecords,
     memos: TurtleCare.reconcileCompletion(state.memos, careRecords, record.sourceMemoId),
     careCustomItems: items, careDraft: null, carePickerOpen: false,
     activityLogs: logActivity(`${existing ? "修改" : "新增"}养护记录：${record.title} · ${record.date}`, "养护") });
-  toast("养护记录已保存");
+  if (locallySaved) toast("养护记录已保存到本机");
 }
 
 function weatherContext() {
@@ -10836,6 +10866,12 @@ function marketFeedRequestKey() {
   return JSON.stringify([state.loggedInPhone, state.marketFeedGeneration || 0, marketFeedRequestOptions()]);
 }
 
+function invalidateOlderMarketReads() {
+  window.TurtleFeedUpdates?.clear("market");
+  marketLoadRetryKey = "";
+  return { marketFeedGeneration: (state.marketFeedGeneration || 0) + 1, marketFeedLoadingMore: false };
+}
+
 function refreshAccountAfterMarketChange() {
   // Market responses can contain an older, entire account snapshot. Let the
   // account sync path verify ownership/revision and protect unsent local edits.
@@ -10847,6 +10883,7 @@ async function refreshMarket(force = false) {
   if (force && typeof window !== "undefined") window.TurtleFeedUpdates?.clear("market", marketLoading);
   const isMarketFeed = state.page === "market";
   const requestKey = marketFeedRequestKey();
+  const requestGeneration = state.marketFeedGeneration || 0;
   const requestPhone = state.loggedInPhone;
   const requestToken = currentCloudToken();
   const entry = feedEntryRefresh.market;
@@ -10870,7 +10907,7 @@ async function refreshMarket(force = false) {
       : "";
     if (sharedListingId) {
       const result = await apiPost("/api/market/detail", marketAuthPayload({ listingId: sharedListingId, mediaVariantsVersion: 1 }));
-      if (state.loggedInPhone !== requestPhone || currentCloudToken() !== requestToken) return;
+      if ((state.marketFeedGeneration || 0) !== requestGeneration || state.loggedInPhone !== requestPhone || currentCloudToken() !== requestToken) return;
       const sharedListing = normalizeMarketListings([result.listing])[0];
       if (!sharedListing) throw new Error("商品已下架或不存在");
       const retainedListings = (state.marketListings || []).filter(item => item.id !== sharedListing.id);
@@ -10887,7 +10924,7 @@ async function refreshMarket(force = false) {
       mediaVariantsVersion: 1,
       ...marketFeedRequestOptions()
     } : { all: true, savedListingIds, mediaVariantsVersion: 1, deliveryListingId: state.selectedMarketListingId }));
-    if (state.loggedInPhone !== requestPhone || currentCloudToken() !== requestToken || (isMarketFeed && (requestKey !== marketFeedRequestKey() || state.page !== "market"))) return;
+    if ((state.marketFeedGeneration || 0) !== requestGeneration || state.loggedInPhone !== requestPhone || currentCloudToken() !== requestToken || (isMarketFeed && (requestKey !== marketFeedRequestKey() || state.page !== "market"))) return;
     const pending = (state.marketListings || []).filter(item => item.pendingLocal);
     const remoteListings = normalizeMarketListings(result.listings || []);
     const savedListings = normalizeMarketListings(result.savedListings || []);
@@ -10933,7 +10970,7 @@ async function refreshMarket(force = false) {
       } : {})
     };
     const applyMarketResponse = (preserveEdits = false) => {
-      if (state.loggedInPhone !== requestPhone || currentCloudToken() !== requestToken || (isMarketFeed && requestKey !== marketFeedRequestKey())) return false;
+      if ((state.marketFeedGeneration || 0) !== requestGeneration || state.loggedInPhone !== requestPhone || currentCloudToken() !== requestToken || (isMarketFeed && requestKey !== marketFeedRequestKey())) return false;
       if (!preserveEdits && typeof window !== "undefined") window.TurtleFeedUpdates?.clear("market");
       const patch = preserveEdits ? Object.fromEntries(["marketListings", "marketFeedError", "marketFeedInitialized", "marketFeedSessionId", "marketFeedOrderIds", "marketFeedNextOffset", "marketFeedHasMore", "marketFeedLoadingMore"].map(key => [key, nextMarketState[key]])) : { ...nextMarketState };
       if (preserveEdits) {
@@ -12239,14 +12276,17 @@ function marketLedgerFallbackPatch(listing, status) {
 async function toggleMarketSold(listingId) {
   const listing = (state.marketListings || []).find(item => item.id === listingId);
   if (!listing) return;
+  const requestPhone = state.loggedInPhone, requestToken = currentCloudToken();
+  const isCurrent = () => state.loggedInPhone === requestPhone && currentCloudToken() === requestToken;
   const status = listing.status === "sold" ? "active" : "sold";
   const saleDetails = status === "sold" ? await requestMarketSaleDetails(listing) : null;
-  if (status === "sold" && !saleDetails) return;
+  if (!isCurrent() || (status === "sold" && !saleDetails)) return;
   const ledgerListing = status === "sold" ? {
     ...listing,
     saleMethod: saleDetails.saleMethod,
     soldPrice: saleDetails.salePrice
   } : listing;
+  const removalIntent = { archiveRemovalIds: status === "sold" && listing.turtleId ? [listing.turtleId] : [] };
   if (listing.pendingLocal) {
     setState({
       ...marketLedgerFallbackPatch(ledgerListing, status),
@@ -12255,7 +12295,7 @@ async function toggleMarketSold(listingId) {
       marketListings: status === "sold"
         ? (state.marketListings || []).filter(item => item.id !== listingId)
         : (state.marketListings || []).map(item => item.id === listingId ? { ...item, status } : item)
-    });
+    }, removalIntent);
     toast(status === "sold" ? "已售出并自动记入账本" : "已恢复在售并撤销自动账本记录");
     return;
   }
@@ -12266,6 +12306,8 @@ async function toggleMarketSold(listingId) {
       saleMethod: saleDetails?.saleMethod || "",
       salePrice: saleDetails?.salePrice ?? ""
     }));
+    if (!isCurrent()) return;
+    const returnToMarket = status === "sold" && state.page === "marketDetail" && state.selectedMarketListingId === listingId;
     const accountPatch = result.accountData ? {} : marketLedgerFallbackPatch(ledgerListing, status);
     setState({
       ...invalidateOlderMarketReads(),
@@ -12273,12 +12315,13 @@ async function toggleMarketSold(listingId) {
       ...(returnToMarket ? { page: "market", selectedMarketListingId: "" } : {}),
       marketListings: normalizeMarketListings(result.listings || []).filter(item => item.status !== "sold"),
       myMarketListings: normalizeMarketListings(result.myListings || [])
-    }, { ...(result.accountData ? { skipCloud: true } : {}), renderPages: ["market", "marketDetail", "marketMy", "marketFavorites", "marketHistory", "home", "ledger", "mine"] });
+    }, { ...removalIntent, ...(result.accountData ? { skipCloud: true } : {}), renderPages: ["market", "marketDetail", "marketMy", "marketFavorites", "marketHistory", "home", "ledger", "mine"] });
     const reconciled = !result.accountData || await refreshAccountAfterMarketChange();
     if (!isCurrent()) return;
     toast(reconciled ? (status === "sold" ? "已售出并自动记入账本" : "已恢复在售并撤销自动账本记录")
       : (status === "sold" ? "已售出，账本将在同步后更新" : "已恢复在售，账本将在同步后更新"));
   } catch (error) {
+    if (!isCurrent()) return;
     if (error.status === 405 || error.message === "方法不支持") {
       setState({
         ...marketLedgerFallbackPatch(ledgerListing, status),
@@ -12287,7 +12330,7 @@ async function toggleMarketSold(listingId) {
         marketListings: status === "sold"
           ? (state.marketListings || []).filter(item => item.id !== listingId)
           : (state.marketListings || []).map(item => item.id === listingId ? { ...item, status } : item)
-      });
+      }, removalIntent);
       toast(status === "sold" ? "已售出并自动记入账本" : "已恢复在售并撤销自动账本记录");
       return;
     }
@@ -16281,6 +16324,7 @@ function applyCloudUser(user, activityText = "", options = {}) {
     cloudAccountUpdatedAt: pending ? pending.baseUpdatedAt || "" : user.updatedAt || "",
     cloudAccountDataRevision: pending ? pending.baseDataRevision || "" : user.dataRevision || "",
     cloudSyncConflict: pending?.conflict || null,
+    pendingArchiveRemovalIds: pending?.archiveRemovalIds || [],
     cloudMergeBase: pending ? pending.baseSnapshot || null : user.dataRevision ? { phone: user.phone, revision: user.dataRevision,
       accountName: localUser.accountName, accountAvatar: localUser.accountAvatar, data: TurtleLocalData.parse(TurtleLocalData.stringify(accountData)) } : null,
     accountName: pending ? (keepCurrent ? state.accountName : pending.accountName || localUser.accountName) : localUser.accountName,
@@ -16295,7 +16339,7 @@ function applyCloudUser(user, activityText = "", options = {}) {
     authCodeExpiresAt: "",
     accountCodeCooldownUntil: "",
     page: destinationPage
-  }, { preserveInputValues: localUser.phone === state.loggedInPhone, ...options, keepPending: Boolean(pending) });
+  }, { preserveInputValues: localUser.phone === state.loggedInPhone, ...options, keepPending: Boolean(pending), cloudSnapshot: true });
   if (options.cloudConfirmed && locallySaved) clearPendingCloudData(localUser.phone);
   if (pending) {
     resumePendingCloudData(user, pending);
@@ -16355,8 +16399,10 @@ function updateCloudSyncNotice() {
   notice.dataset.cloudSyncNotice = "";
   notice.setAttribute("role", "status");
   const incomplete = state.cloudSyncConflict?.code === "CLOUD_SAVE_INCOMPLETE";
+  const unconfirmedRemoval = state.cloudSyncConflict?.code === "ARCHIVE_REMOVAL_NOT_CONFIRMED";
   notice.innerHTML = incomplete
     ? `<p>云端未完整确认保存，本机记录已保留。请重新核对同步，仍有异常时联系管理员。</p><button class="secondary" type="button">重新核对同步</button>`
+    : unconfirmedRemoval ? `<p>保存内容缺少已有档案，已停止覆盖云端。请核对两端记录后再同步。</p><button class="secondary" type="button">查看并处理</button>`
     : `<p>有几条记录需要确认，本机修改已保留</p><button class="secondary" type="button">查看并处理</button>`;
   notice.querySelector("button").addEventListener("click", () => { setState({ page: "sync" }, { skipCloud: true }); if (incomplete) syncCloudAccountManually(); else openCloudConflictReview(); });
   document.querySelector("main")?.prepend(notice);
@@ -16436,7 +16482,12 @@ function stageCloudMerge(user, plan, preserveAlternatives = false) {
       localStorage.setItem("turtlekeeper-account-recovery-rollback-v1", text);
       if (localStorage.getItem("turtlekeeper-account-recovery-rollback-v1") !== text) return false;
     }
-    state = { ...state, ...plan.snapshot.data, accountName: plan.snapshot.accountName, accountAvatar: plan.snapshot.accountAvatar };
+    const explicitRemovals = preserveAlternatives
+      ? (user.data?.turtles || []).filter(item => !(plan.snapshot.data.turtles || []).some(next => next.id === item.id)).map(item => String(item.id)) : [];
+    const mergedPatch = withArchiveRemovalIntent(state, plan.snapshot.data, explicitRemovals);
+    // A manually reviewed choice may remove a remote-only record.
+    if (preserveAlternatives) mergedPatch.pendingArchiveRemovalIds = [...new Set([...mergedPatch.pendingArchiveRemovalIds, ...explicitRemovals])];
+    state = { ...state, ...mergedPatch, accountName: plan.snapshot.accountName, accountAvatar: plan.snapshot.accountAvatar };
     setCloudAccountRevision(user);
     if (!persistPendingCloudData()) { state = previous; return false; }
     saveState({ skipCloud: true });
@@ -16551,6 +16602,7 @@ async function pushCloudDataNow(throwOnError = false) {
   const savingToken = currentCloudToken();
   const pendingAtStart = readPendingCloudData();
   const submittedData = accountDataSnapshot(state);
+  const submittedRemovals = archiveRemovalIds(state);
   const submittedSignature = accountSyncSignature(state);
   try {
     const result = await apiPost("/api/account/save", {
@@ -16561,7 +16613,8 @@ async function pushCloudDataNow(throwOnError = false) {
       accountAvatar: state.accountAvatar,
       baseUpdatedAt: state.cloudAccountUpdatedAt || "",
       ...(state.cloudAccountDataRevision ? { baseDataRevision: state.cloudAccountDataRevision } : {}),
-      data: submittedData
+      data: submittedData,
+      removedTurtleIds: submittedRemovals
     });
     const pendingNow = readPendingCloudData();
     if (state.loggedInPhone === savingPhone && currentCloudToken() === savingToken) {
@@ -16570,6 +16623,7 @@ async function pushCloudDataNow(throwOnError = false) {
         if (throwOnError) throw Object.assign(new Error("云端未完整确认保存，本机记录已保留"), { code: "CLOUD_SAVE_INCOMPLETE" });
         return;
       }
+      state.pendingArchiveRemovalIds = archiveRemovalIds(state).filter(id => !submittedRemovals.includes(id));
       setCloudAccountRevision(result.user || {});
       cloudAutoMergeAttempts = 0;
       const unchanged = accountSyncSignature(state) === submittedSignature &&
@@ -16596,7 +16650,7 @@ async function pushCloudDataNow(throwOnError = false) {
       } catch { /* Keep the journal while offline. */ }
       if (state.loggedInPhone !== savingPhone || currentCloudToken() !== savingToken) return;
       pauseCloudSync(error.code);
-    } else if (error?.code === "GROWTH_HISTORY_CONFLICT") {
+    } else if (["GROWTH_HISTORY_CONFLICT", "ARCHIVE_REMOVAL_NOT_CONFIRMED"].includes(error?.code)) {
       pauseCloudSync(error.code);
     }
     if (throwOnError) throw error;
@@ -16614,7 +16668,7 @@ function samePendingCloudData(a, b) {
   // Navigation or cache writes can advance the local counter without changing
   // the account data being acknowledged.
   const comparable = pending => pending && [pending.phone, pending.baseUpdatedAt, pending.baseDataRevision,
-    pending.accountName, pending.accountAvatar, pending.data, pending.conflict];
+    pending.accountName, pending.accountAvatar, pending.data, pending.conflict, pending.archiveRemovalIds];
   return JSON.stringify(comparable(a)) === JSON.stringify(comparable(b));
 }
 
@@ -16735,7 +16789,8 @@ async function importReviewedAccountRecovery(file) {
     if (reviewedRecoverySignature(latest.user) !== targetSignature) {
       const result = await apiPost("/api/account/save", { phone, token, termsVersion: POLICY_VERSION,
         accountName: backup.accountName, accountAvatar: backup.accountAvatar || "", data,
-        baseDataRevision: latest.user.dataRevision, baseUpdatedAt: latest.user.updatedAt || "" });
+        baseDataRevision: latest.user.dataRevision, baseUpdatedAt: latest.user.updatedAt || "",
+        removedTurtleIds: (latest.user.data.turtles || []).filter(item => !data.turtles.some(next => next.id === item.id)).map(item => String(item.id)) });
       restoredUser = result.user;
     }
     // An edit made during upload must remain in its original journal; never
@@ -17376,7 +17431,7 @@ function deleteTurtle(id) {
     page: state.page === "turtleDetail" ? "list" : state.page,
     openTurtleMenuId: "",
     activityLogs: logActivity(`删除档案：${turtleLabel(turtle)}`, "档案")
-  });
+  }, { archiveRemovalIds: [...ids] });
 }
 
 let photoReadSequence = 0;
@@ -17713,12 +17768,13 @@ function submitTurtleDetail(event) {
   if (sameWeight && sameCarapaceLength && sameHealth && !recordingGrowthTask && !historicalDate) {
     if (!priceChanged && !medicalExpense && Object.keys(updated).every(key => updated[key] === turtle[key])) return toast("档案信息未变化");
     event.currentTarget.__turtleDetailSaved = true;
-    saveWithDeferredImages({
+    const locallySaved = saveWithDeferredImages({
       ...priceUpdate,
       keptSpecies: state.keptSpecies.includes(species.code) ? state.keptSpecies : [...state.keptSpecies, species.code],
       updatingTurtleId: "", turtleDetailDraftId: "", turtleDetailDraft: null, updateDraftPhoto: "", growthTaskMemoId: "",
       activityLogs: logActivity(`更新档案：${turtleLabel(updated)}${priceChanged ? `，购入价格 ${money(turtle.price || 0)} → ${money(price || 0)} 元` : ""}${medicalLog}`, "档案")
     }, [updated.photo]);
+    if (!locallySaved) return;
     return toast(medicalExpense > 0 ? "档案已更新，看病花费已单独记账" : "档案已更新");
   }
   const nextGrowth = new Date();
@@ -18455,13 +18511,14 @@ function submitBreedingDetail(event, hatch = null, completion = null) {
     };
   }
   event.currentTarget.__breedingDetailSaved = true;
-  saveWithDeferredImages({
+  const locallySaved = saveWithDeferredImages({
     ...hatchPatch,
     breedingRecords: (state.breedingRecords || []).map(item => item.id === record.id ? updated : item),
     breedingEditPhoto: "",
     page: hatch ? "home" : "breedingDetail",
     activityLogs: logActivity(completion ? `${updated.incubationClosed ? "孵化完成" : "重新开启孵化"}：${updated.motherName}` : hatch ? `记录孵化：${updated.motherName}，孵化日期 ${hatch.date}，本次 ${addedCount} 只，累计 ${updated.hatchCount} 只` : `修改繁殖记录：${updated.motherName}，产蛋 ${eggCount} 枚，受精 ${fertileCount} 枚，孵化 ${hatchCount} 只`, "繁殖")
   }, [photo, historyItem.newPhoto]);
+  if (!locallySaved) return;
   toast(completion ? (updated.incubationClosed ? "已标记孵化完成" : "已重新开启孵化") : hatch ? (addedCount ? `孵化成功，已将 ${addedCount} 只幼龟关联至看板` : "这些幼龟已关联看板，未重复创建") : "繁殖记录已更新");
 }
 
@@ -18506,7 +18563,7 @@ function submitBreedingRecord(event) {
     editHistory: []
   };
   event.currentTarget.__breedingSaved = true;
-  saveWithDeferredImages({
+  const locallySaved = saveWithDeferredImages({
     breedingRecords: [record, ...(state.breedingRecords || [])],
     breedingDraftPhoto: "",
     breedingMotherMode: "archive",
@@ -18521,7 +18578,7 @@ function submitBreedingRecord(event) {
     page: "breeding",
     activityLogs: logActivity(`新增繁殖记录：${record.motherName}，产蛋 ${eggCount} 枚，受精 ${fertileCount} 枚，孵化 ${hatchCount} 只`, "繁殖")
   }, [record.photo]);
-  toast("繁殖记录已保存");
+  if (locallySaved) toast("繁殖记录已保存到本机");
 }
 
 function deleteBreedingRecord(id) {
@@ -18621,7 +18678,7 @@ function submitLedgerRecord(event) {
   }, ...accounting.ledgerRecords];
   const movedText = turtle ? (type === "sold" ? "，已从档案移出" : type === "loss" ? "，购入成本已转为损耗，档案保留" : "") : "";
   event.currentTarget.__ledgerSaved = true;
-  saveWithDeferredImages({
+  const locallySaved = saveWithDeferredImages({
     ...accounting,
     keptSpecies: nextKeptSpecies,
     ledgerTab: type,
@@ -18631,8 +18688,8 @@ function submitLedgerRecord(event) {
     ledgerDraftForm: {},
     ledgerPurchaseGender: "未知",
     activityLogs: logActivity(`${ledgerTypeText(type)}记录：${title}，金额 ${money(amount)} 元${movedText}`, "账本")
-  }, [record.photo, turtle?.photo]);
-  toast(`${ledgerTypeText(type)}记录已保存`);
+  }, [record.photo, turtle?.photo], { archiveRemovalIds: type === "sold" && turtle ? [turtle.id] : [] });
+  if (locallySaved) toast(`${ledgerTypeText(type)}记录已保存到本机`);
 }
 
 function deleteLedgerRecord(id) {

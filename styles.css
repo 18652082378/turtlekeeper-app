@@ -19983,3 +19983,10 @@ html.keyboard-open [data-keyboard-input-layer="dialog"] > :is([role="dialog"], [
   max-height: calc(100dvh - var(--forum-keyboard-bottom, 0px) - 32px);
   overflow-y: auto;
 }
+
+/* Archive filters belong to the list; never float over archive cards. */
+.home-archive-section .filter-dock {
+  position: static;
+  top: auto;
+  z-index: auto;
+}

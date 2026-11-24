@@ -1773,10 +1773,17 @@ async function handleSaveAccount(req, res) {
     && !Object.prototype.hasOwnProperty.call(rawCareRecords.get(record.id), "sourceMemoId")
     ? { ...record, sourceMemoId: previousCareRecords.get(record.id)?.sourceMemoId || "" } : record);
   const incomingTurtleIds = new Set(incomingData.turtles.map(item => String(item?.id || "")));
-  const hasBase = Boolean(body.baseDataRevision || body.baseUpdatedAt);
-  const changedWithoutBase = !hasBase && existingData.turtles.some(item => item?.id && !incomingTurtleIds.has(String(item.id)));
-  if (changedWithoutBase) {
-    return sendJson(res, 409, { ok: false, code: "ACCOUNT_DATA_CONFLICT", message: "删除或移出档案前需要核对云端版本，请更新应用并重新同步" });
+  // A full snapshot is not a delete command, even with a current revision.
+  // Require explicit intent for every removed identity; counts cannot detect
+  // replacing two newly entered turtles with two stale records.
+  const removedTurtleIds = existingData.turtles.filter(item => item?.id && !incomingTurtleIds.has(String(item.id))).map(item => String(item.id));
+  const requestedRemovals = body.removedTurtleIds;
+  const validRemovalIntent = typeof body.baseDataRevision === "string" && body.baseDataRevision.length > 0
+    && Array.isArray(requestedRemovals) && requestedRemovals.length <= 10000
+    && requestedRemovals.every(id => typeof id === "string" && id.length > 0 && id.length <= 256)
+    && removedTurtleIds.every(id => requestedRemovals.includes(id));
+  if (removedTurtleIds.length && !validRemovalIntent) {
+    return sendJson(res, 409, { ok: false, code: "ARCHIVE_REMOVAL_NOT_CONFIRMED", message: "保存内容缺少已有档案，已停止覆盖云端；请更新应用后确认删除或售出操作，本机新增记录请保留" });
   }
   const incomingHasContent = accountDataHasContent(incomingData);
   // Older clients and stale devices must not erase private catalogue entries.
