@@ -15,7 +15,10 @@ assert.throws(() => patchSource(original.replace('const hasBase = Boolean', 'con
 const brokenHandler = original.replace('    await writeDatabase(db);\n  } catch (error) {\n    console.error("档案保存未确认提交："', '    writeDatabase(db);\n  } catch (error) {\n    console.error("档案保存未确认提交："');
 assert.throws(() => patchSource(brokenHandler), /DURABLE_WRITE_GUARD_MISSING/);
 (async () => {
-  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'tk-archive-installer-'));
+  // macOS commonly exposes /private/var through the /var temporary alias.
+  // The installer deliberately requires a real root, so canonicalize fixtures too.
+  const temporaryRoot = fs.realpathSync(os.tmpdir());
+  const temp = fs.mkdtempSync(path.join(temporaryRoot, 'tk-archive-installer-'));
   try {
     const entry = path.join(temp, 'server', 'server.js'); fs.mkdirSync(path.dirname(entry));
     let restarts = 0, failFirstRestart = false;
@@ -48,9 +51,16 @@ assert.throws(() => patchSource(brokenHandler), /DURABLE_WRITE_GUARD_MISSING/);
     assert.equal(restarts, 3, 'failed restart restores code and restarts the prior version');
     await assert.rejects(install({ ...options, run: () => '[]', apply: true }), /EXPECTED_ONE_API_PROCESS/);
     assert.equal(fs.readFileSync(entry, 'utf8'), original);
+    const alias = path.join(temp, 'alias-root');
+    fs.symlinkSync(temp, alias, process.platform === 'win32' ? 'junction' : 'dir');
+    try {
+      await assert.rejects(install({ ...options, root: alias, apply: true }), /SERVER_PATH_IS_NOT_REAL/);
+      assert.equal(restarts, 3, 'an alias must be rejected before any restart');
+      assert.equal(fs.readFileSync(entry, 'utf8'), original);
+    } finally { fs.unlinkSync(alias); }
     console.log('PASS: surgical hotfix parity, syntax, CRLF, unknown-source refusal, dry run, verified backup, idempotence and restart rollback. No production service touched.');
   } finally {
-    assert.equal(path.dirname(path.resolve(temp)), path.resolve(os.tmpdir()));
+    assert.equal(path.dirname(path.resolve(temp)), temporaryRoot);
     assert.ok(path.basename(temp).startsWith('tk-archive-installer-'));
     fs.rmSync(temp, { recursive: true, force: true });
   }

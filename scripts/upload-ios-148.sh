@@ -8,7 +8,7 @@ fi
 
 source_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 manifest=scripts/ios-148-release-files.txt
-base=0a84a57af3a7e532d35d6f862c2731852a2b8246
+base=cf2809a28833740cc484ad3283b7e5f004a1cc0d
 remote=https://github.com/18652082378/turtlekeeper-app.git
 cd "$source_root"
 
@@ -44,7 +44,7 @@ release_dir="$(mktemp -d)"
 printf 'Release checkout: %s\n' "$release_dir"
 git -c http.version=HTTP/1.1 clone --single-branch --branch main -- "$remote" "$release_dir"
 if [[ "$(git -C "$release_dir" rev-parse HEAD)" != "$base" ]]; then
-  printf '%s\n' 'GitHub main has changed since the reviewed build 147. Stop and review the new commit.' >&2
+  printf '%s\n' 'GitHub main has changed since the reviewed build 148. Stop and review the new commit.' >&2
   exit 1
 fi
 
@@ -57,7 +57,7 @@ done < "$manifest"
 
 git -C "$release_dir" --literal-pathspecs add --pathspec-from-file="$release_dir/$manifest"
 git -C "$release_dir" -c core.whitespace=cr-at-eol diff --cached --check
-git -C "$release_dir" commit -m 'Release iOS 1.2.4 build 148'
+git -C "$release_dir" commit -m 'Fix macOS installer QA for iOS 1.2.4 build 148'
 git -C "$release_dir" push origin HEAD:refs/heads/main
 commit="$(git -C "$release_dir" rev-parse HEAD)"
 published="$(git -C "$release_dir" ls-remote origin refs/heads/main | cut -f1)"
