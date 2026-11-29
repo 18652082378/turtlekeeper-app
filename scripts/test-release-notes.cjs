@@ -21,6 +21,20 @@ const root = path.resolve(__dirname, '..');
     finally { await ctx.close(); }
   }
   try {
+    await check('1.2.5 explains bulk measurements and returning to the dashboard once after upgrade', async (page, setup) => {
+      await setup({ seen: '1.2.4' });
+      await page.evaluate(() => TurtleReleaseNotes.start({ version: '1.2.5' }));
+      const dialog = page.locator('.release-notes-dialog');
+      const content = await dialog.innerText();
+      assert.match(content, /龟友手账 1\.2\.5/);
+      assert.match(content, /新增批量更新测量/);
+      assert.match(content, /保存后返回看板/);
+      assert.match(content, /批次和没有测量数据/);
+      await page.getByRole('button', { name: '我知道了' }).click();
+      await setup();
+      await page.evaluate(() => TurtleReleaseNotes.start({ version: '1.2.5' }));
+      assert.equal(await dialog.count(), 0);
+    });
     await check('1.2.4 explains entering the actual batch loss amount once after upgrade', async (page, setup) => {
       await setup({ seen: '1.2.3' });
       await page.evaluate(() => TurtleReleaseNotes.start({ version: '1.2.4' }));

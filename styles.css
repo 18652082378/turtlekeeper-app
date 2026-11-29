@@ -19690,6 +19690,38 @@ html[data-theme-color="dark"] .archive-directory-dialog { background: #202020 !i
 .archive-list-toolbar .archive-price-toggle { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 44px; width: auto; margin: 0; padding: 4px 6px; border: 0; border-radius: 8px; background: transparent; color: var(--green); font-size: 12px; line-height: 1.4; white-space: nowrap; cursor: pointer; }
 .archive-price-toggle svg { flex: 0 0 16px; width: 16px; height: 16px; }
 .archive-price-toggle:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.archive-list-actions { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
+.archive-bulk-entry { min-height: 44px; padding: 4px 6px; border: 0; background: transparent; color: var(--green); font-size: 12px; white-space: nowrap; }
+.topbar.bulk-measure-topbar .nav-title { grid-template-columns: 76px minmax(0, 1fr) 76px !important; }
+.bulk-measure-save { width: 76px; min-height: 44px; padding: 8px 4px; border: 0; background: transparent; color: var(--ui-accent, var(--green)); font-weight: 700; white-space: nowrap; }
+.bulk-measure-save:disabled { opacity: .4; }
+.bulk-measure-intro p { margin: 4px 0 12px; color: var(--muted); font-size: 13px; line-height: 1.6; }
+.bulk-measure-intro [data-bulk-change-count] { color: var(--green); }
+.bulk-measure-tools { display: flex; align-items: end; justify-content: space-between; gap: 12px; margin: 16px 0 12px; }
+.bulk-measure-tools > label { min-width: 0; flex: 1; max-width: 240px; }
+.bulk-measure-tools label > span { display: block; margin-bottom: 6px; font-size: 13px; }
+.bulk-measure-tools input { width: 100%; min-width: 0; }
+.bulk-measure-tools .archive-price-toggle { flex: 0 0 auto; min-height: 44px; padding: 8px; border: 0; background: transparent; color: var(--green); font-size: 13px; }
+.bulk-measure-search { display: block; margin-bottom: 12px; }
+.bulk-measure-search .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.bulk-measure-search .field { width: 100%; }
+.bulk-measure-list-count { font-size: 12px; line-height: 1.6; color: var(--muted); margin: 8px 0; }
+.bulk-measure-row { display: grid; grid-template-columns: 60px minmax(0, 1fr); gap: 12px; padding: 16px 0; border-bottom: 1px solid var(--divider); }
+.bulk-measure-row > img { width: 60px; height: 60px; border-radius: 8px; object-fit: cover; }
+.bulk-measure-identity { display: grid; min-width: 0; align-content: start; gap: 5px; }
+.bulk-measure-identity > strong { font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; }
+.bulk-measure-identity > span { font-size: 12px; line-height: 1.5; color: var(--muted); overflow-wrap: anywhere; }
+.bulk-measure-identity > .bulk-measure-price { color: var(--green); font-size: 14px; }
+.bulk-measure-fields { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.bulk-measure-fields label { min-width: 0; }
+.bulk-measure-fields label > span { display: block; font-size: 12px; margin-bottom: 6px; color: var(--muted); }
+.bulk-measure-fields input { width: 100%; min-width: 0; font-size: 16px; }
+.bulk-measure-row-state { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; min-height: 28px; gap: 12px; font-size: 12px; color: var(--green); }
+.bulk-measure-row-state[hidden] { display: none; }
+.bulk-measure-row-state button { min-height: 44px; padding: 4px 8px; background: transparent; border: 0; color: var(--muted); font-size: 12px; }
+.bulk-measure-readonly { grid-column: 1 / -1; font-size: 12px; color: var(--muted); margin: 0; line-height: 1.6; }
+@media (max-width: 380px) { .archive-list-toolbar { flex-wrap: wrap; } .archive-list-toolbar .archive-page-count { flex-basis: 100%; } .archive-list-actions { margin-left: auto; } }
+@media (min-width: 720px) { .bulk-measure-row { grid-template-columns: 60px minmax(0, 1fr) minmax(250px, 1fr); align-items: center; } .bulk-measure-fields { grid-column: auto; } .bulk-measure-row-state { grid-column: 2 / -1; } }
 html[data-theme-color="dark"] .archive-list-toolbar .archive-price-toggle { color: var(--accent); }
 .turtle-price-amount > .turtle-price-digit { display: inline-block; width: 1ch; text-align: center; }
 .archive-species-count { display: block; line-height: 1.7; overflow-wrap: anywhere; }
@@ -19964,7 +19996,18 @@ html.keyboard-input-page:not(.ios-tab-scroll) #app > main::after {
   content: "";
   display: block;
   flex: 0 0 auto;
-  height: calc(var(--forum-keyboard-bottom, 0px) + 16px);
+  height: calc(var(--forum-keyboard-bottom, 0px) + var(--input-focus-space, 0px) + 16px);
+}
+/* Room below the last editable field lets it reach the visible center, including
+   inside a fixed dialog or the native iOS main scroller. No document scrolling
+   is needed for a dialog. */
+[data-input-focus-space]::after {
+  content: "";
+  display: block;
+  flex: 0 0 auto;
+  grid-column: 1 / -1;
+  height: var(--input-focus-space, 0px);
+  pointer-events: none;
 }
 html.ios-tab-scroll.keyboard-input-page #app > main {
   bottom: var(--forum-keyboard-bottom, 0px);

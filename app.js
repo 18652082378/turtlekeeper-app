@@ -2607,7 +2607,7 @@ function bottomNav() {
 }
 
 function bottomNavActivePage(page = state.page) {
-  if (["home", "list", "turtleDetail", "turtleReward", "species", "breeds", "add", "memos", "breeding", "breedingAdd", "breedingDetail", "pools", "poolAdd"].includes(page)) return "home";
+  if (["home", "list", "turtleDetail", "turtleReward", "species", "breeds", "add", "memos", "breeding", "breedingAdd", "breedingDetail", "pools", "poolAdd", "bulkMeasurements"].includes(page)) return "home";
   if (["ledger", "ledgerDetail"].includes(page)) return "ledger";
   if (["market", "marketAdd", "marketDetail", "marketSeller"].includes(page)) return "market";
   if (["community", "communityAdd", "communityPostDetail", "communityProfile"].includes(page)) return "community";
@@ -4178,6 +4178,7 @@ function navigationDataKeys(page) {
 }
 
 function navigationDataValues(page) {
+  if (["home", "list"].includes(page)) return [archivePricesHidden, ...navigationDataKeys(page).map(key => state[key])];
   if (page === "search") return [window.TurtleSearch?.signature(), state.loggedInPhone, state.themeColor, state.keptSpecies, (state.turtles || []).map(item => item.speciesCode), state.marketFavoriteIds, state.marketHistoryIds];
   return navigationDataKeys(page).map(key => {
     if (["market", "community"].includes(page) && key === "turtles") return (state.turtles || []).map(item => [item.speciesCode, item.status, Boolean(item.lossRecordId)]);
@@ -4215,7 +4216,7 @@ function sameNavigationData(saved, current) {
 }
 
 function navigationSnapshotIsCurrent(snapshot) {
-  return Boolean(snapshot && !["team", "mediation", "mediationApply", "mediationDetail", "marketInterests", "marketAlerts", "marketAlertResults"].includes(snapshot.page) && sameNavigationData(snapshot.dataSnapshot, navigationDataValues(snapshot.page)));
+  return Boolean(snapshot && !["team", "bulkMeasurements", "mediation", "mediationApply", "mediationDetail", "marketInterests", "marketAlerts", "marketAlertResults"].includes(snapshot.page) && sameNavigationData(snapshot.dataSnapshot, navigationDataValues(snapshot.page)));
 }
 
 function backNavigationState() {
@@ -4684,7 +4685,7 @@ function bindMarketSearchSuggestions() {
   input.addEventListener("compositionend", () => { composing = false; renderSuggestions(); });
   input.addEventListener("input", event => { if (!event.isComposing) renderSuggestions(); });
   input.addEventListener("keydown", event => {
-    if (event.key === "Escape") close();
+    if (!event.isComposing && event.keyCode !== 229 && event.key === "Escape") close();
   });
   input.addEventListener("blur", () => {
     closeTimer = window.setTimeout(() => { close(); flushMarketSearchRefresh(); }, 140);
@@ -5598,6 +5599,182 @@ const ARCHIVE_PRICE_VISIBILITY_STORAGE = "turtlekeeper-archive-prices-hidden-v1"
 let archivePricesHidden = loadArchivePricesHidden();
 let archiveListView = { phone: null, key: "", page: 0, query: "" };
 let archiveSearchTimer;
+let bulkMeasurementView = { owner: null, entries: new Map(), bases: new Map(), query: "", page: 0, recordDate: "", pending: null };
+
+function ensureBulkMeasurementView() {
+  if (bulkMeasurementView.owner !== state.loggedInPhone) bulkMeasurementView = {
+    owner: state.loggedInPhone, entries: new Map(), bases: new Map(), query: "", page: 0, recordDate: formatDate(new Date()), pending: null
+  };
+  return bulkMeasurementView;
+}
+function bulkMeasurementValue(value) { return value == null ? "" : String(value); }
+function bulkMeasurementEqual(a, b) {
+  return String(a).trim() === String(b).trim() || (String(a).trim() !== "" && String(b).trim() !== "" && Number.isFinite(Number(a)) && Number(a) === Number(b));
+}
+function bulkMeasurementFingerprint(t) {
+  return JSON.stringify([t.weight, t.carapaceLength, t.historyIncludesInitial, (t.measureHistory || []).map(r =>
+    [r.id, r.updatedAt, r.recordDate, r.newSnapshot?.weight ?? r.weight, r.newSnapshot?.carapaceLength ?? r.newLength])]);
+}
+function bulkMeasurementHasChanges() { return bulkMeasurementView.owner === state.loggedInPhone && bulkMeasurementView.entries.size > 0; }
+function discardBulkMeasurementDraft() {
+  bulkMeasurementView.entries.clear(); bulkMeasurementView.bases.clear(); bulkMeasurementView.pending = null;
+}
+function bulkMeasurementArchives() {
+  return state.turtles.filter(t => !t.batchId && [t.weight, t.carapaceLength].some(value => Number.isFinite(Number(value)) && Number(value) > 0));
+}
+function bulkMeasurementRows() {
+  const view = ensureBulkMeasurementView(), query = view.query.trim().toLocaleLowerCase();
+  const candidates = bulkMeasurementArchives();
+  const all = candidates.filter(t => !query || [t.code, t.name, t.speciesName].some(value => String(value || "").toLocaleLowerCase().includes(query)));
+  const pages = Math.max(1, Math.ceil(all.length / ARCHIVE_PAGE_SIZE));
+  view.page = Math.min(Math.max(0, view.page), pages - 1);
+  const rows = all.slice(view.page * ARCHIVE_PAGE_SIZE, (view.page + 1) * ARCHIVE_PAGE_SIZE);
+  return `<p class="bulk-measure-list-count" aria-live="polite">共 ${all.length} 条档案${all.length ? ` · 第 ${view.page + 1} / ${pages} 页` : ""}</p>` + rows.map(t => {
+    const editable = !t.batchId && !t.sharedView && TurtleBatches.isActive(t);
+    const entry = view.entries.get(String(t.id));
+    const base = { weight: bulkMeasurementValue(t.weight), carapaceLength: bulkMeasurementValue(t.carapaceLength), fingerprint: bulkMeasurementFingerprint(t) };
+    view.bases.set(String(t.id), entry?.base || base);
+    const values = entry || base;
+    const batch = t.batchId ? TurtleBatches.summary(t.batchMembers || TurtleBatches.members(t, state.turtles)) : null;
+    const price = batch ? batch.cost : t.price;
+    return `<article class="bulk-measure-row${entry ? " is-modified" : ""}" data-bulk-row="${escapeHtml(t.id)}">
+      <img src="${escapeHtml(t.photo || defaultPhoto)}" alt="${escapeHtml(t.code || t.name || t.speciesName || "乌龟")}" loading="lazy" decoding="async" width="60" height="60">
+      <div class="bulk-measure-identity"><strong>${escapeHtml(t.code || t.name || t.batchName || "未命名档案")}</strong><span>${escapeHtml(t.speciesName || "未填写品种")}${batch ? ` · 批次，在养 ${batch.count} 只` : ""}</span><span class="bulk-measure-price" aria-label="${archivePricesHidden ? "价格已隐藏" : "购入价格"}">${price === "" || price == null ? "未填写价格" : archivePriceAmount(price)}</span></div>
+      ${editable ? `<div class="bulk-measure-fields">${[["carapaceLength", "背甲（cm）"], ["weight", "克重（g）"]].map(([key, label]) => `<label><span>${label}</span><input class="field" type="number" inputmode="decimal" min="0" step="0.01" name="${key}:${escapeHtml(t.id)}" data-bulk-field="${key}" data-bulk-id="${escapeHtml(t.id)}" value="${escapeHtml(values[key])}" ${view.pending ? "disabled" : ""}></label>`).join("")}</div>
+        <div class="bulk-measure-row-state" data-bulk-row-state ${entry ? "" : "hidden"}><span data-bulk-row-status>${entry ? "已修改，待保存" : ""}</span><button type="button" data-bulk-revert="${escapeHtml(t.id)}" ${entry && !view.pending ? "" : "hidden"}>撤销修改</button></div>`
+        : `<p class="bulk-measure-readonly">${batch ? "批次仅展示，不填写单龟测量值" : "此档案当前不可批量修改"}</p>`}
+    </article>`;
+  }).join("") + (!all.length ? `<div class="empty"><strong>${candidates.length ? "没有匹配的档案" : "没有可批量更新的单龟"}</strong><p>${candidates.length ? "试试其他编号、昵称或品种。" : "这里只显示已有背甲或克重的单龟；未填写测量值的档案和批次不在此展示。"}</p></div>` : "") +
+    (pages > 1 ? `<nav class="archive-pagination" aria-label="批量更新分页"><button type="button" class="secondary" data-bulk-page="${view.page - 1}" ${view.page === 0 ? "disabled" : ""}>上一页</button><span>${view.page + 1} / ${pages}</span><button type="button" class="secondary" data-bulk-page="${view.page + 1}" ${view.page + 1 === pages ? "disabled" : ""}>下一页</button></nav>` : "");
+}
+function pageBulkMeasurements() {
+  const view = ensureBulkMeasurementView();
+  return `${topbar("批量更新", true, `<button class="bulk-measure-save" type="submit" form="bulkMeasurementForm" data-bulk-save ${view.entries.size ? "" : "disabled"}>${view.pending ? "重试保存" : "保存"}</button>`, "", "bulk-measure-topbar")}
+    <main class="content bulk-measure-page"><form id="bulkMeasurementForm" novalidate>
+      <div class="bulk-measure-intro"><p>仅展示已有背甲或克重的单龟，修改后统一保存为成长记录。</p><p data-bulk-change-count role="status">${view.pending ? "本机保存尚未完成，请重试；本次修改仍保留。" : `已修改 ${view.entries.size} 只`}</p></div>
+      <div class="bulk-measure-tools"><label><span>记录日期</span><input class="field" type="date" name="recordDate" data-bulk-date max="${formatDate(new Date())}" value="${escapeHtml(view.recordDate)}" required ${view.pending ? "disabled" : ""}></label><button class="archive-price-toggle" type="button" data-toggle-archive-prices aria-pressed="${archivePricesHidden}">${archivePricesHidden ? "显示价格" : "隐藏价格"}</button></div>
+      <label class="bulk-measure-search"><span class="sr-only">搜索批量更新档案</span><input class="field" type="search" data-bulk-search placeholder="搜索编号、昵称或品种" value="${escapeHtml(view.query)}" aria-label="搜索批量更新档案"></label>
+      <div data-bulk-measure-list>${bulkMeasurementRows()}</div>
+    </form></main>${bottomNav()}`;
+}
+function updateBulkMeasurementStatus() {
+  const view = ensureBulkMeasurementView(), status = document.querySelector('[data-bulk-change-count]'), save = document.querySelector('[data-bulk-save]');
+  if (status) status.textContent = view.pending ? "本机保存尚未完成，请重试；本次修改仍保留。" : `已修改 ${view.entries.size} 只`;
+  if (save) { save.disabled = !view.entries.size; save.textContent = view.pending ? "重试保存" : "保存"; save.setAttribute("aria-label", `${view.pending ? "重试保存" : "保存"}${view.entries.size}只乌龟的修改`); }
+  updateAccountSaveStatus();
+}
+function bindBulkMeasurementList() {
+  const list = document.querySelector('[data-bulk-measure-list]');
+  if (!list) return;
+  list.querySelectorAll('[data-bulk-field]').forEach(input => input.addEventListener('input', () => {
+    const view = ensureBulkMeasurementView(); if (view.pending) return;
+    const id = input.dataset.bulkId, row = input.closest('[data-bulk-row]'), base = view.entries.get(id)?.base || view.bases.get(id);
+    input.removeAttribute('aria-invalid');
+    if (!base) return;
+    const entry = { base, weight: row.querySelector('[data-bulk-field="weight"]').value, carapaceLength: row.querySelector('[data-bulk-field="carapaceLength"]').value };
+    const changed = !bulkMeasurementEqual(entry.weight, base.weight) || !bulkMeasurementEqual(entry.carapaceLength, base.carapaceLength);
+    if (changed) view.entries.set(id, entry); else view.entries.delete(id);
+    row.classList.toggle('is-modified', changed);
+    row.querySelector('[data-bulk-row-state]').hidden = !changed;
+    row.querySelector('[data-bulk-row-status]').textContent = changed ? "已修改，待保存" : "";
+    row.querySelector('[data-bulk-revert]').hidden = !changed;
+    updateBulkMeasurementStatus();
+  }));
+  list.querySelectorAll('[data-bulk-revert]').forEach(button => button.addEventListener('click', () => {
+    ensureBulkMeasurementView().entries.delete(button.dataset.bulkRevert); refreshBulkMeasurementList();
+  }));
+  list.querySelectorAll('[data-bulk-page]').forEach(button => button.addEventListener('click', () => {
+    ensureBulkMeasurementView().page = Number(button.dataset.bulkPage); refreshBulkMeasurementList();
+    document.querySelector('[data-bulk-search]')?.scrollIntoView({ block: 'start', behavior: 'instant' });
+  }));
+}
+function refreshBulkMeasurementList() {
+  const list = document.querySelector('[data-bulk-measure-list]');
+  if (!list || state.page !== 'bulkMeasurements') return;
+  list.innerHTML = bulkMeasurementRows(); bindBulkMeasurementList(); window.TurtleUI?.enhance(list); updateBulkMeasurementStatus();
+}
+function bindBulkMeasurements() {
+  const form = document.querySelector('#bulkMeasurementForm'); if (!form) return;
+  bindBulkMeasurementList(); updateBulkMeasurementStatus();
+  form.querySelector('[data-bulk-date]').addEventListener('change', event => { ensureBulkMeasurementView().recordDate = event.target.value; });
+  const search = form.querySelector('[data-bulk-search]');
+  search.addEventListener('input', event => {
+    if (event.isComposing) return;
+    const view = ensureBulkMeasurementView(); view.query = search.value; view.page = 0; refreshBulkMeasurementList();
+  });
+  search.addEventListener('compositionend', () => search.dispatchEvent(new Event('input')));
+  form.addEventListener('keydown', event => {
+    if (event.key !== 'Enter' || event.target.matches('button')) return;
+    event.preventDefault(); if (event.isComposing || event.keyCode === 229) return;
+    if (event.target.hasAttribute('data-bulk-field')) {
+      const fields = [...form.querySelectorAll('[data-bulk-field]:not(:disabled)')], next = fields[fields.indexOf(event.target) + 1];
+      if (next) next.focus({ preventScroll: true }); else event.target.blur();
+    }
+  });
+  form.addEventListener('submit', submitBulkMeasurements);
+}
+function finishBulkMeasurementSave(count) {
+  const home = [...edgeBackSnapshots].reverse().find(snapshot => snapshot.page === 'home');
+  discardBulkMeasurementDraft();
+  document.activeElement?.blur();
+  setState({ page: 'home' }, { skipSave: true, forceRender: true, skipEdgeSnapshot: true, pageMotion: 'none', pageScroll: 'preserve' });
+  scrollPageTo({ top: Math.max(0, Number(home?.scrollY || 0)), left: 0, behavior: 'auto' });
+  toast(`已保存 ${count} 只乌龟的成长记录到本机`);
+}
+function submitBulkMeasurements(event) {
+  event.preventDefault(); const form = event.currentTarget;
+  if (form.__bulkSaved || !requireLogin()) return;
+  const view = ensureBulkMeasurementView(); if (!view.entries.size) return;
+  if (view.pending) {
+    if (!view.pending.ids.every(({ id, historyId, snapshot }) => state.turtles.find(t => String(t.id) === id)?.measureHistory?.some(r => r.id === historyId &&
+      bulkMeasurementEqual(r.newSnapshot?.weight ?? '', snapshot[0]) && bulkMeasurementEqual(r.newSnapshot?.carapaceLength ?? '', snapshot[1]) && r.recordDate === snapshot[2]))) return toast('档案已发生变化，请先同步核对，再重新填写本次修改');
+    if (!saveState()) return toast('本机保存尚未完成，修改仍保留，请重试保存');
+    return finishBulkMeasurementSave(view.pending.count);
+  }
+  const savedAt = new Date().toISOString(), today = formatDate(new Date(savedAt)), recordDate = view.recordDate;
+  const measuredAt = new Date(recordDate + 'T12:00:00+08:00');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(recordDate) || !Number.isFinite(measuredAt.getTime()) || formatDate(measuredAt) !== recordDate || recordDate > today) return toast('请选择有效的记录日期，日期不能晚于今天');
+  const updates = new Map(), ids = [], photos = [];
+  const currentById = new Map(), duplicates = new Set();
+  for (const t of state.turtles) { const id = String(t.id); if (currentById.has(id)) duplicates.add(id); currentById.set(id, t); }
+  for (const [id, entry] of view.entries) {
+    const t = currentById.get(id);
+    if (!t || duplicates.has(id) || t.batchId || t.sharedView || !TurtleBatches.isActive(t) || bulkMeasurementFingerprint(t) !== entry.base.fingerprint)
+      return toast(`${t?.code || t?.name || '这份档案'}已更新或不可修改，请撤销该条修改后重新核对；本次没有覆盖数据`);
+    const next = { ...growthRecordSnapshot(t), poolName: turtlePoolName(t.poolId) };
+    for (const [key, label] of [['weight', '克重'], ['carapaceLength', '背甲']]) {
+      if (bulkMeasurementEqual(entry[key], entry.base[key])) continue;
+      const value = Number(entry[key]);
+      if (!String(entry[key]).trim() || !Number.isFinite(value) || value <= 0 || !Number.isSafeInteger(Math.round(value * 100)) || Math.abs(value * 100 - Math.round(value * 100)) > .00001)
+        return showBulkMeasurementError(id, key, `${t.code || t.name || '这只龟'}的${label}需要填写大于0的数字，最多两位小数`);
+      next[key] = value;
+    }
+    const historyId = crypto.randomUUID(), photo = t.photo || defaultPhoto;
+    const item = { id: historyId, oldLength: Number(t.carapaceLength || 0), newLength: Number(next.carapaceLength || 0), oldPhoto: photo, newPhoto: photo,
+      oldSnapshot: { ...growthRecordSnapshot(t), poolName: turtlePoolName(t.poolId) }, newSnapshot: next,
+      updatedAt: recordDate < today ? measuredAt.toISOString() : savedAt, recordDate, savedAt };
+    const dated = insertDatedGrowthRecord(t, item), latest = dated.latest.id === historyId;
+    updates.set(id, { ...t, ...(latest ? { weight: next.weight, carapaceLength: next.carapaceLength } : {}), historyIncludesInitial: dated.historyIncludesInitial, measureHistory: dated.measureHistory });
+    ids.push({ id, historyId, snapshot: [next.weight, next.carapaceLength, recordDate] }); photos.push(photo);
+  }
+  form.__bulkSaved = true;
+  const saved = saveWithDeferredImages({ turtles: state.turtles.map(t => updates.get(String(t.id)) || t),
+    activityLogs: logActivity(`批量更新 ${updates.size} 只乌龟的背甲与克重，记录日期 ${recordDate}`, '档案') }, photos);
+  if (!saved) { view.pending = { ids, count: updates.size }; render(); return toast('本机保存尚未完成，修改仍保留，请重试保存'); }
+  finishBulkMeasurementSave(updates.size);
+}
+function showBulkMeasurementError(id, key, message) {
+  let input = document.querySelector(`[data-bulk-id="${CSS.escape(id)}"][data-bulk-field="${key}"]`);
+  if (!input) {
+    const view = ensureBulkMeasurementView(); view.query = '';
+    const index = bulkMeasurementArchives().findIndex(t => String(t.id) === id);
+    view.page = Math.max(0, Math.floor(index / ARCHIVE_PAGE_SIZE)); refreshBulkMeasurementList();
+    const search = document.querySelector('[data-bulk-search]'); if (search) search.value = '';
+    input = document.querySelector(`[data-bulk-id="${CSS.escape(id)}"][data-bulk-field="${key}"]`);
+  }
+  if (input) { input.setAttribute('aria-invalid', 'true'); input.focus({ preventScroll: true }); }
+  toast(message);
+}
 
 function loadArchivePricesHidden() {
   try { return localStorage.getItem(ARCHIVE_PRICE_VISIBILITY_STORAGE) === "true"; }
@@ -5627,7 +5804,7 @@ function bindArchivePagination() {
     archivePricesHidden = !archivePricesHidden;
     // A device display preference must never write or sync financial records.
     try { localStorage.setItem(ARCHIVE_PRICE_VISIBILITY_STORAGE, String(archivePricesHidden)); } catch {}
-    setState({ openTurtleMenuId: "" }, { skipSave: true });
+    setState({ openTurtleMenuId: "" }, { skipSave: true, forceRender: true });
     document.querySelector("[data-toggle-archive-prices]")?.focus({ preventScroll: true });
   });
   document.querySelectorAll("[data-archive-page]").forEach(button => button.addEventListener("click", () => {
@@ -5721,7 +5898,8 @@ function archiveDashboardSection() {
       <p class="archive-page-count" aria-live="polite">${selectedSpecies
         ? `<span class="archive-species-count">共 ${speciesTurtles.length} 只${escapeHtml(speciesName)} · <span>公 ${maleCount} 只</span> <span>母 ${femaleCount} 只</span> <span>未知 ${speciesTurtles.length - maleCount - femaleCount} 只</span></span>${page.pages > 1 ? `<span class="archive-species-pagination">${page.total} 条档案 · 当前显示 ${page.start + 1}–${page.start + page.rows.length} 条</span>` : ""}`
         : `共 ${page.total} 条${page.total ? ` · 当前显示 ${page.start + 1}–${page.start + page.rows.length} 条` : ""}`}</p>
-      <button class="archive-price-toggle" type="button" data-toggle-archive-prices aria-pressed="${archivePricesHidden}" aria-label="${archivePricesHidden ? "显示档案列表价格" : "隐藏档案列表价格"}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>${archivePricesHidden ? `<path d="m3 3 18 18"/>` : ""}</svg><span>${archivePricesHidden ? "显示价格" : "隐藏价格"}</span></button>
+      <div class="archive-list-actions"><button class="archive-bulk-entry" type="button" data-page="bulkMeasurements">批量更新</button>
+      <button class="archive-price-toggle" type="button" data-toggle-archive-prices aria-pressed="${archivePricesHidden}" aria-label="${archivePricesHidden ? "显示档案列表价格" : "隐藏档案列表价格"}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>${archivePricesHidden ? `<path d="m3 3 18 18"/>` : ""}</svg><span>${archivePricesHidden ? "显示价格" : "隐藏价格"}</span></button></div>
       </div>
       ${page.rows.map(turtle => turtleListRow(turtle, medicalByTurtle.get(turtle.id) || [])).join("") || `<div class="empty archive-empty"><div><strong>${state.turtles.length ? "没有符合条件的档案" : "还没有乌龟档案"}</strong><p>${state.turtles.length ? "试试其他关键词、品种或龟池。" : "创建档案后，就能记录成长、养护和账目。"}</p>${state.turtles.length ? '<button class="secondary archive-empty-action" type="button" data-reset-archive-filters>清除筛选</button>' : ledgerDashboardPicker ? '' : '<button class="primary archive-empty-action" type="button" data-page="add">创建档案</button>'}</div></div>`}
       ${page.pages > 1 ? `<nav class="archive-pagination" aria-label="档案分页"><button class="secondary" type="button" data-archive-page="${archiveListView.page - 1}" ${archiveListView.page === 0 ? "disabled" : ""}>上一页</button><span>${archiveListView.page + 1} / ${page.pages}</span><button class="secondary" type="button" data-archive-page="${archiveListView.page + 1}" ${archiveListView.page + 1 >= page.pages ? "disabled" : ""}>下一页</button></nav>` : ""}
@@ -8763,6 +8941,7 @@ function render() {
     mediationApply: () => window.TurtleMediation.render(mediationContext()),
     mediationDetail: () => window.TurtleMediation.render(mediationContext()),
     home: pageHome,
+    bulkMeasurements: pageBulkMeasurements,
     messages: pageMessages,
     communityActivity: pageCommunityActivity,
     community: pageCommunity,
@@ -9413,8 +9592,9 @@ function bindEvents() {
     el.addEventListener("click", event => {
     event.preventDefault();
     const targetPage = el.dataset.page;
+    if (state.page === "bulkMeasurements" && targetPage !== state.page && !canLeaveRecordPage()) return;
     if (targetPage === "add" && !requireArchiveCapacity()) return;
-    if (["breedingAdd", "feedbackAdd", "communityAdd", "communityFriends", "marketAdd", "poolAdd"].includes(targetPage) && !requireLogin()) return;
+    if (["breedingAdd", "feedbackAdd", "communityAdd", "communityFriends", "marketAdd", "poolAdd", "bulkMeasurements"].includes(targetPage) && !requireLogin()) return;
     if (targetPage === "reports" && !requireLogin()) return;
     if (targetPage === "moderation" && !state.isCommunityAdmin) return toast("仅平台管理员可审核举报");
     if (targetPage === "announcements" && !state.isCommunityAdmin) return toast("仅平台管理员可管理系统公告");
@@ -9610,6 +9790,7 @@ function bindEvents() {
   }));
   setupDashboardTurtleReorder();
   bindArchivePagination();
+  bindBulkMeasurements();
   document.querySelector("[data-filter-species]")?.addEventListener("change", e => setState({ turtleFilter: e.target.value }, { skipSave: true }));
   document.querySelector("[data-filter-pool]")?.addEventListener("change", e => setState({ turtlePoolFilter: e.target.value }, { skipSave: true }));
   document.querySelector("[data-sort-turtles]")?.addEventListener("change", e => setState({ turtleSort: e.target.value }, { skipSave: true }));
@@ -12161,11 +12342,11 @@ function requestMarketSaleDetails(listing) {
       document.removeEventListener("keydown", onKeydown);
       document.body.classList.remove("market-sale-open");
       overlay.remove();
-      if (previousFocus?.isConnected) previousFocus.focus();
+      if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true });
       resolve(value);
     };
     const onKeydown = event => {
-      if (event.key === "Escape") finish(null);
+      if (!event.isComposing && event.keyCode !== 229 && event.key === "Escape") finish(null);
     };
     overlay.querySelectorAll("[data-market-sale-cancel]").forEach(button => button.addEventListener("click", () => finish(null)));
     overlay.addEventListener("click", event => {
@@ -12712,7 +12893,7 @@ function openMarketDetailMore(listingId) {
   const close = () => {
     document.body.classList.remove("market-detail-more-open");
     overlay.remove();
-    if (previousFocus?.isConnected) previousFocus.focus();
+    if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true });
   };
   overlay.addEventListener("click", event => {
     if (event.target === overlay) close();
@@ -12752,7 +12933,7 @@ function openCommunityChatMore(userId, userName = "该用户") {
   const close = () => {
     document.body.classList.remove("market-detail-more-open");
     overlay.remove();
-    if (previousFocus?.isConnected) previousFocus.focus();
+    if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true });
   };
   overlay.addEventListener("click", event => { if (event.target === overlay) close(); });
   overlay.querySelector("[data-chat-more-close]")?.addEventListener("click", close);
@@ -12797,10 +12978,10 @@ function openMarketTopService() {
     document.removeEventListener("keydown", onKeydown);
     document.body.classList.remove("market-service-open");
     overlay.remove();
-    if (previousFocus?.isConnected) previousFocus.focus();
+    if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true });
   };
   const onKeydown = event => {
-    if (event.key === "Escape") close();
+    if (!event.isComposing && event.keyCode !== 229 && event.key === "Escape") close();
   };
   overlay.querySelector("[data-market-service-close]")?.addEventListener("click", close);
   overlay.addEventListener("click", event => {
@@ -12823,7 +13004,9 @@ function openContentReportDialog(targetType, targetId) {
   const type = targetType === "market" ? "market" : "community";
   const id = String(targetId || "");
   if (!id) return;
-  document.querySelector(".content-report-overlay")?.remove();
+  const previousReport = document.querySelector(".content-report-overlay");
+  if (previousReport?.__closeContentReport) previousReport.__closeContentReport();
+  else previousReport?.remove();
   const previousFocus = document.activeElement;
   const overlay = document.createElement("div");
   overlay.className = "content-report-overlay";
@@ -12844,13 +13027,17 @@ function openContentReportDialog(targetType, targetId) {
   document.body.classList.add("content-report-open");
   const close = () => {
     document.removeEventListener("keydown", onKeydown);
+    // A canceled request may finish after another report is opened. Only this
+    // still-mounted dialog owns its scroll lock and focus restoration.
+    if (!overlay.isConnected) return;
     document.body.classList.remove("content-report-open");
     overlay.remove();
-    if (previousFocus?.isConnected) previousFocus.focus();
+    if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true });
   };
   const onKeydown = event => {
-    if (event.key === "Escape") close();
+    if (!event.isComposing && event.keyCode !== 229 && event.key === "Escape") close();
   };
+  overlay.__closeContentReport = close;
   overlay.querySelector("[data-content-report-close]")?.addEventListener("click", close);
   overlay.addEventListener("click", event => {
     if (event.target === overlay) close();
@@ -13228,10 +13415,10 @@ function openGeneralServiceDialog() {
     document.removeEventListener("keydown", onKeydown);
     document.body.classList.remove("market-service-open");
     overlay.remove();
-    if (previousFocus?.isConnected) previousFocus.focus();
+    if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true });
   };
   const onKeydown = event => {
-    if (event.key === "Escape") close();
+    if (!event.isComposing && event.keyCode !== 229 && event.key === "Escape") close();
   };
   overlay.querySelectorAll("[data-market-service-close]").forEach(button => button.addEventListener("click", close));
   overlay.addEventListener("click", event => {
@@ -14931,7 +15118,7 @@ function openCommunityChatMessageMenu(messageId, anchor) {
   const onOutsidePointer = event => {
     if (!menu.contains(event.target) && event.target !== anchor) close();
   };
-  const onKeyDown = event => { if (event.key === "Escape") close(); };
+  const onKeyDown = event => { if (!event.isComposing && event.keyCode !== 229 && event.key === "Escape") close(); };
   communityChatMessageMenuElement = menu;
   communityChatMessageMenuDismiss = close;
   menu.querySelector("[data-chat-message-copy]")?.addEventListener("click", async () => {
@@ -19505,7 +19692,7 @@ function openImagePreview(src, alt = "图片预览", options = {}) {
     overlay.remove();
   };
   const handleKeydown = event => {
-    if (event.key === "Escape") close();
+    if (!event.isComposing && event.keyCode !== 229 && event.key === "Escape") close();
     if (event.key === "ArrowLeft") switchImage(-1);
     if (event.key === "ArrowRight") switchImage(1);
   };
@@ -19592,7 +19779,7 @@ function openVideoPreview(src, alt = "视频预览", poster = "") {
     overlay.remove();
   };
   const handleKeydown = event => {
-    if (event.key === "Escape") close();
+    if (!event.isComposing && event.keyCode !== 229 && event.key === "Escape") close();
   };
 
   const closeFromButton = event => {
@@ -19658,6 +19845,7 @@ let mobileKeyboardBaseHeight = 0;
 let mobileKeyboardBaseWidth = 0;
 let mobileInputFocus = null;
 let mobileInputLayer = null;
+let mobileInputScrollSpace = null;
 
 function mobileEditableField(element) {
   if (!(element instanceof HTMLElement) || element.closest("[inert], [aria-hidden='true']") || element.matches(":disabled, [readonly], [inputmode='none']")) return null;
@@ -19676,7 +19864,22 @@ function mobileScrollableField(element) {
 
 function trackMobileInput(element) {
   const field = mobileScrollableField(element);
-  mobileInputFocus = field ? { field, until: performance.now() + 950 } : null;
+  // A focus event followed by its synthetic click is one interaction. Keep the
+  // same motion clock rather than restarting the alignment on that click.
+  if (field && mobileInputFocus?.field === field) return;
+  mobileInputFocus = field ? { field, until: performance.now() + 1200, lastFrame: performance.now(), moving: false } : null;
+}
+
+function setMobileInputScrollSpace(scroller, height) {
+  if (mobileInputScrollSpace !== scroller) {
+    mobileInputScrollSpace?.removeAttribute("data-input-focus-space");
+    mobileInputScrollSpace?.style.removeProperty("--input-focus-space");
+    mobileInputScrollSpace = scroller;
+    scroller?.setAttribute("data-input-focus-space", "");
+  }
+  const value = Math.max(0, Math.round(height)) + "px";
+  if (scroller && scroller.style.getPropertyValue("--input-focus-space") !== value)
+    scroller.style.setProperty("--input-focus-space", value);
 }
 
 function syncFocusedInputVisibility(keyboardOpen, viewport, layoutHeight) {
@@ -19693,6 +19896,8 @@ function syncFocusedInputVisibility(keyboardOpen, viewport, layoutHeight) {
     layer?.setAttribute("data-keyboard-input-layer", dock ? "dock" : "dialog");
     mobileInputLayer = layer;
   }
+  if (mobileInputFocus) mobileInputFocus.moving = false;
+  if (!active || (!keyboardOpen && !mobileInputFocus)) setMobileInputScrollSpace(null, 0);
   if (!mobileInputFocus || active !== mobileInputFocus.field || performance.now() > mobileInputFocus.until ||
       Math.abs((viewport?.scale || 1) - 1) > .05) return;
   const top = Math.max(0, viewport?.offsetTop || 0);
@@ -19707,29 +19912,48 @@ function syncFocusedInputVisibility(keyboardOpen, viewport, layoutHeight) {
       else bounds.top = Math.max(bounds.top, rect.bottom + 12);
     }
   }
+  const now = performance.now();
+  // Follow the changing viewport directly. There is no debounce or delayed
+  // "settle" jump after the keyboard appears. At 60 Hz this converges in ~220ms.
+  const elapsed = Math.max(1, Math.min(32, now - mobileInputFocus.lastFrame));
+  mobileInputFocus.lastFrame = now;
+  const fraction = matchMedia("(prefers-reduced-motion: reduce)").matches ? 1 : 1 - Math.exp(-elapsed / 40);
+  let hasInnerScroller = false;
   let parent = active.parentElement;
   while (parent && parent !== document.body && parent !== document.documentElement) {
     const style = getComputedStyle(parent);
-    if (/^(auto|scroll|overlay)$/.test(style.overflowY) && parent.scrollHeight > parent.clientHeight + 1) {
+    if (/^(auto|scroll|overlay)$/.test(style.overflowY) &&
+        (parent.scrollHeight > parent.clientHeight + 1 || parent === dialog || parent === nextDialog || parent.matches("#app > main"))) {
+      if (!hasInnerScroller) setMobileInputScrollSpace(parent, (bounds.bottom - bounds.top) / 2);
       const rect = parent.getBoundingClientRect();
       scrollFocusedInput(active, parent, Math.max(bounds.top, rect.top + parent.clientTop + 8),
-        Math.min(bounds.bottom, rect.top + parent.clientTop + parent.clientHeight - 8));
+        Math.min(bounds.bottom, rect.top + parent.clientTop + parent.clientHeight - 8), fraction, !hasInnerScroller);
+      hasInnerScroller = true;
     }
     if (parent === nextDialog || style.position === "fixed" || (parent === dialog && parent.parentElement !== nextDialog)) return;
     parent = parent.parentElement;
   }
-  scrollFocusedInput(active, document.scrollingElement, bounds.top, bounds.bottom);
+  if (!hasInnerScroller) setMobileInputScrollSpace(active.closest("#app > main"), (bounds.bottom - bounds.top) / 2);
+  scrollFocusedInput(active, document.scrollingElement, bounds.top, bounds.bottom, fraction, !hasInnerScroller);
 }
 
-function scrollFocusedInput(field, scroller, top, bottom) {
+function scrollFocusedInput(field, scroller, top, bottom, fraction = 1, center = true) {
   if (!scroller || bottom <= top) return;
   const rect = field.getBoundingClientRect();
   // A tall editor can be larger than the space above the keyboard. Keep
   // its visible start in view and let the browser scroll the caret inside it.
   const delta = rect.height > bottom - top
     ? rect.top - top
-    : rect.top < top ? rect.top - top : rect.bottom > bottom ? rect.bottom - bottom : 0;
-  if (Math.abs(delta) > 2) scroller.scrollBy({ top: delta, behavior: "instant" });
+    : center ? (rect.top + rect.bottom - top - bottom) / 2
+      : rect.top < top ? rect.top - top : rect.bottom > bottom ? rect.bottom - bottom : 0;
+  const before = scroller.scrollTop;
+  const target = Math.max(0, Math.min(scroller.scrollHeight - scroller.clientHeight, before + delta));
+  const distance = target - before;
+  if (Math.abs(distance) <= 1) return;
+  scroller.scrollTo({ top: before + distance * fraction, behavior: "instant" });
+  // A clamped/non-scrollable ancestor must not keep the animation alive.
+  if (mobileInputFocus && Math.abs(scroller.scrollTop - before) > .1 && Math.abs(target - scroller.scrollTop) > 1)
+    mobileInputFocus.moving = true;
 }
 
 function forumComposerViewportState(layoutHeight, viewport, focused, baseHeight = layoutHeight) {
@@ -19776,27 +20000,25 @@ function setupMobileKeyboardGuard() {
   document.body.dataset.keyboardGuardBound = "true";
   let viewportFrame = 0;
   let focusOutTimer = 0;
-  let keyboardSettle = 0;
   const scheduleViewport = () => {
     // Safari sends focus, resize and visualViewport scroll in the same frame
     // while the keyboard animates. Measure once, then update the fixed layers.
     if (!viewportFrame) viewportFrame = window.requestAnimationFrame(() => {
       viewportFrame = 0;
       syncMobileKeyboardUI();
+      if (mobileInputFocus?.moving && performance.now() <= mobileInputFocus.until) scheduleViewport();
     });
   };
   const suspendViewport = () => {
     window.cancelAnimationFrame(viewportFrame);
     window.clearTimeout(focusOutTimer);
-    window.clearTimeout(keyboardSettle);
-    viewportFrame = focusOutTimer = keyboardSettle = 0;
+    viewportFrame = focusOutTimer = 0;
     mobileInputFocus = null;
+    setMobileInputScrollSpace(null, 0);
   };
   const focusField = () => {
     trackMobileInput(document.activeElement);
     scheduleViewport();
-    window.clearTimeout(keyboardSettle);
-    keyboardSettle = window.setTimeout(scheduleViewport, 400);
   };
   document.addEventListener("focusin", focusField, true);
   document.addEventListener("click", event => {

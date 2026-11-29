@@ -10,8 +10,8 @@ if (!/^\d+\.\d+\.\d+$/.test(version) || !Number.isInteger(build) || build < 1) t
 const entries = ['package.json', 'package-lock.json', 'capacitor.config.json', 'codemagic.yaml', '.gitignore', '.gitattributes', '.github', '.well-known',
   'app.js', 'index.html', 'config.js', 'styles.css', 'chat-tools.css', 'dark-surface-audit.css', 'species-data.js',
   'official.html', 'privacy.html', 'terms.html', 'support.html', 'apple-app-site-association', 'README.md',
-  'server.js', 'ecosystem.config.cjs', 'assets', 'server', 'scripts', 'ios', 'android', 'deploy',
-  'docs'];
+  'server.js', 'ecosystem.config.cjs', 'open-app.bat', 'start-sms-server.bat', 'assets', 'server', 'scripts', 'ios', 'android', 'deploy',
+  'docs', 'AGENTS.md', `RELEASE-${build}.md`, 'RELEASE-VALIDATION.json'];
 // A working directory can contain unrelated, untracked platform tools. Include
 // established source plus only explicitly reviewed additions for this release.
 const releaseList = `scripts/ios-${build}-release-files.txt`;

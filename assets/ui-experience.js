@@ -6,6 +6,7 @@
   const modalOrigins = new WeakMap();
   const pendingControls = new WeakMap();
   const focusHistory = [];
+  const autoEnterHints = new WeakMap();
   // Explicit user actions only: several endpoints (including /market/status)
   // mutate records despite sounding like reads, while view/impression are telemetry.
   const actionPaths = new Set([
@@ -24,7 +25,7 @@
   ]);
   let modal = null, lastControl = null, lastControlAt = 0, sequence = 0, queued = false, spaceControl = null;
   const visible = el => el.isConnected && !el.hidden && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
-  const usable = el => visible(el) && !el.disabled && !el.closest('[inert]');
+  const usable = el => visible(el) && !el.matches(':disabled') && !el.closest('[inert]');
 
   function closeRecordMenus(except) {
     document.querySelectorAll('[data-record-menu][open]').forEach(menu => { if (menu !== except) menu.open = false; });
@@ -39,9 +40,13 @@
     menu.classList.toggle('opens-up', bottom + 110 > availableBottom && bottom > 160);
   }, true);
   document.addEventListener('pointerdown', event => closeRecordMenus(event.target.closest?.('[data-record-menu]')));
-  document.addEventListener('focusin', event => closeRecordMenus(event.target.closest?.('[data-record-menu]')));
+  document.addEventListener('focusin', event => {
+    closeRecordMenus(event.target.closest?.('[data-record-menu]'));
+    updateEnterHint(event.target);
+  });
   window.addEventListener('resize', () => closeRecordMenus());
   document.addEventListener('keydown', event => {
+    if (event.isComposing || event.keyCode === 229) return;
     if (event.key === 'Escape' && !event.defaultPrevented) {
       const menu = document.querySelector('[data-record-menu][open]');
       if (menu) { event.preventDefault(); menu.open = false; menu.querySelector('summary')?.focus({ preventScroll: true }); }
@@ -56,6 +61,18 @@
     document.querySelector('.care-tabs [aria-selected="true"]')?.focus({ preventScroll: true });
   });
 
+  function updateEnterHint(field) {
+    if (!field.matches?.('input') || !['text', 'search', 'tel', 'url', 'email', 'password', 'number'].includes(field.type)) return;
+    const previous = autoEnterHints.get(field);
+    // Preserve authored send/search/done semantics, including later changes by
+    // a dedicated composer, and don't turn non-editable controls into "next".
+    if ((field.hasAttribute('enterkeyhint') && field.getAttribute('enterkeyhint') !== previous) || field.matches(':disabled') || field.readOnly) return;
+    const fields = field.form ? [...field.form.elements].filter(el =>
+      el.matches?.('input, textarea, select') && !el.matches('input[type="hidden"], input[type="file"], input[type="button"], input[type="submit"], input[type="reset"], input[type="checkbox"], input[type="radio"], input[type="range"], input[type="color"], [readonly], [inputmode="none"]') && usable(el)) : [];
+    const index = fields.indexOf(field);
+    const hint = field.type === 'search' ? 'search' : index >= 0 && index < fields.length - 1 ? 'next' : 'done';
+    field.setAttribute('enterkeyhint', hint); autoEnterHints.set(field, hint);
+  }
   function enhance(container = document, updateModalState = true) {
     const shell = container.id === 'app' ? container : container.querySelector('#app');
     const main = shell?.querySelector(':scope > main');
@@ -90,8 +107,7 @@
           field.setAttribute('aria-labelledby', adjacent.id);
         } else if (field.placeholder) field.setAttribute('aria-label', field.placeholder);
       }
-      if (field.tagName === 'INPUT' && !field.hasAttribute('enterkeyhint'))
-        field.setAttribute('enterkeyhint', field.type === 'search' ? 'search' : 'next');
+      updateEnterHint(field);
       if (field.tagName === 'INPUT' && field.type === 'number' && !field.hasAttribute('inputmode'))
         field.setAttribute('inputmode', field.step && field.step !== '1' ? 'decimal' : 'numeric');
     });
@@ -247,7 +263,7 @@
       && document.activeElement === el && usable(el) ? el : null;
   };
   document.addEventListener('keydown', event => {
-    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || !['Enter', ' '].includes(event.key)) return;
+    if (event.isComposing || event.keyCode === 229 || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || !['Enter', ' '].includes(event.key)) return;
     const button = customButton(event);
     if (!button) return;
     event.preventDefault();
@@ -256,7 +272,7 @@
     else spaceControl = button;
   });
   document.addEventListener('keyup', event => {
-    if (event.key !== ' ') return;
+    if (event.isComposing || event.keyCode === 229 || event.key !== ' ') return;
     const button = spaceControl;
     spaceControl = null;
     if (event.defaultPrevented || !button || customButton(event) !== button) return;
@@ -264,7 +280,7 @@
     button.click();
   });
   document.addEventListener('keydown', event => {
-    if (!modal?.isConnected || event.defaultPrevented) return;
+    if (event.isComposing || event.keyCode === 229 || !modal?.isConnected || event.defaultPrevented) return;
     if (event.key === 'Tab') {
       const controls = [...modal.querySelectorAll(focusableSelector)].filter(usable);
       const first = controls[0], last = controls.at(-1);

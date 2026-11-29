@@ -85,13 +85,16 @@ fs.mkdirSync(output, { recursive: true });
       await page.evaluate(theme => setState({ themeColor: theme }, { skipSave: true }), theme);
       const boxes = await page.locator('.archive-list-toolbar').evaluate(bar => {
         const a = bar.querySelector('.archive-page-count').getBoundingClientRect();
-        const b = bar.querySelector('button').getBoundingClientRect();
+        const b = bar.querySelector('[data-toggle-archive-prices]').getBoundingClientRect();
+        const c = bar.querySelector('[data-page="bulkMeasurements"]').getBoundingClientRect();
         const r = bar.getBoundingClientRect();
-        return { countRight: a.right, buttonLeft: b.left, buttonRight: b.right, barRight: r.right, height: b.height,
+        return { separated: a.right <= c.left + 1 || a.bottom <= c.top + 1, bulkBeforePrice: c.right <= b.left + 1,
+          buttonRight: b.right, barRight: r.right, height: b.height, bulkHeight: c.height,
           fits: document.documentElement.scrollWidth <= innerWidth };
       });
-      assert(boxes.fits && boxes.countRight <= boxes.buttonLeft && boxes.buttonRight <= boxes.barRight + 1, `${platform}/${width}/${theme}: count and right-side toggle fit`);
+      assert(boxes.fits && boxes.separated && boxes.bulkBeforePrice && boxes.buttonRight <= boxes.barRight + 1, `${platform}/${width}/${theme}: count and right-side actions fit without overlapping`);
       assert(boxes.height >= 44, 'Toggle has a touch target of at least 44px');
+      assert(boxes.bulkHeight >= 44, 'Batch update has a touch target of at least 44px');
       checks++;
     }
     await page.goto(localPreview ? pathToFileURL(localPreview).href : 'https://privacy.test/');

@@ -1,0 +1,30 @@
+{
+  "version": "1.2.5",
+  "build": 149,
+  "checkedAt": "2026-11-29T12:06:44.544Z",
+  "sourceFiles": 1269,
+  "sourceIntegrity": "SHA-256 manifest supplied",
+  "iosResourceVerification": "passed",
+  "mobileParity": "passed",
+  "sharedWebAssets": 593,
+  "bundledSpeciesPhotos": 391,
+  "mobileValidation": {
+    "status": "passed",
+    "fullGateExitCode": 0,
+    "log": "output/release-149-check.log",
+    "iosWebkitLayoutChecks": 880,
+    "androidChromiumLayoutChecks": 2640,
+    "bulkWorkflowsPerPlatform": 13
+  },
+  "releaseNotes": "WebKit and Chromium passed, including 1.2.5 one-time upgrade dialog",
+  "uploadPreflight": "version and file-list checks passed; source hashes verified by upload script",
+  "isolatedUploadStaging": "passed; no commit or push",
+  "nativeIosCompilation": false,
+  "nativeDeviceTest": false,
+  "signedPackageBuilt": false,
+  "productionDeployed": false,
+  "cloudBuildTriggered": false,
+  "androidVersion": "1.2.4",
+  "androidBuild": 29,
+  "baseCommit": "fdbd91746ec280dd70b3d684a847bd579bc49afa"
+}

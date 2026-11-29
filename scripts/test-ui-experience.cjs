@@ -3,6 +3,8 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const { launchBrowser, artifactName } = require('./browser-test-engine.cjs');
 const root = path.resolve(__dirname, '..');
+const platform = process.env.MOBILE_UI_PLATFORM || '';
+const assetRoot = platform === 'ios' ? path.join(root, 'ios/App/App/public') : platform === 'android' ? path.join(root, 'android/app/src/main/assets/public') : root;
 const uiFixture = require('./ui-audit-fixture.cjs');
 const outcomes = [];
 
@@ -14,8 +16,8 @@ const outcomes = [];
     if (url.hostname !== 'ui-experience.test') return route.abort();
     if (url.pathname === '/config.js') return route.fulfill({ contentType: 'text/javascript', body: 'window.TURTLE_API_BASE_URL="";' });
     if (url.pathname.startsWith('/api/')) return route.fulfill({ json: { ok: true, minimumBuild: 0, latestBuild: 0, posts: [], listings: [], notifications: [], items: [] } });
-    const file = path.resolve(root, '.' + (url.pathname === '/' ? '/index.html' : decodeURIComponent(url.pathname)));
-    if (!file.startsWith(root + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) return route.fulfill({ status: 404, body: '' });
+    const file = path.resolve(assetRoot, '.' + (url.pathname === '/' ? '/index.html' : decodeURIComponent(url.pathname)));
+    if (!file.startsWith(assetRoot + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) return route.fulfill({ status: 404, body: '' });
     return route.fulfill({ body: fs.readFileSync(file), contentType: ({ '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg' })[path.extname(file)] || 'application/octet-stream' });
   });
   const tick = page => page.evaluate(() => new Promise(requestAnimationFrame));
@@ -240,6 +242,70 @@ const outcomes = [];
       await page.evaluate(() => { uiAudit.innerHTML = '<input id="activeEditor"><input id="otherRequired" required>'; activeEditor.focus(); otherRequired.checkValidity(); });
       await tick(page);
       assert.equal(await page.evaluate(() => document.activeElement.id), 'activeEditor');
+    });
+    await check('late report completion does not unlock or steal focus from a newer report dialog', async page => {
+      const result = await page.evaluate(async () => {
+        canUseCommunity = () => true;
+        let complete; apiPost = () => new Promise(resolve => { complete = resolve; });
+        auditOpen.focus(); openContentReportDialog('community', 'older-report');
+        document.querySelector('[data-content-report-form] select').value = 'other';
+        document.querySelector('[data-content-report-form]').requestSubmit();
+        document.querySelector('[data-content-report-close]').click();
+        openContentReportDialog('community', 'newer-report');
+        const detail = document.querySelector('[data-content-report-form] textarea');
+        detail.value = '新举报的文字'; detail.focus();
+        complete({ ok: true }); await Promise.resolve(); await Promise.resolve();
+        return { locked: document.body.classList.contains('content-report-open'), active: document.activeElement === detail,
+          value: detail.value, dialogs: document.querySelectorAll('[data-content-report-form]').length };
+      });
+      assert.deepEqual(result, { locked: true, active: true, value: '新举报的文字', dialogs: 1 });
+    });
+    await check('report dialog preserves composition Escape and closes on ordinary Escape', async page => {
+      await page.evaluate(() => { canUseCommunity = () => true; openContentReportDialog('community', 'synthetic-report'); });
+      const detail = page.locator('[data-content-report-form] textarea');
+      await detail.fill('还在输入中文');
+      await detail.evaluate(input => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', isComposing: true, bubbles: true })));
+      assert.equal(await page.locator('[data-content-report-form]').count(), 1);
+      await detail.evaluate(input => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', keyCode: 229, bubbles: true })));
+      assert.equal(await page.locator('[data-content-report-form]').count(), 1);
+      await detail.press('Escape');
+      assert.equal(await page.locator('[data-content-report-form]').count(), 0);
+    });
+    await check('dialog focus restoration preserves the current page scroll', async page => {
+      const result = await page.evaluate(() => {
+        uiAudit.remove();
+        $app.innerHTML = '<main style="height:2600px"><button id="offscreenOpener" style="margin-top:1800px">联系客服</button></main>';
+        offscreenOpener.focus({ preventScroll: true });
+        openGeneralServiceDialog();
+        document.scrollingElement.scrollTop = 200;
+        const before = document.scrollingElement.scrollTop;
+        document.querySelector('[data-market-service-close]').click();
+        return { before, after: document.scrollingElement.scrollTop, focused: document.activeElement.id };
+      });
+      assert.equal(result.before, result.after);
+      assert.equal(result.focused, 'offscreenOpener');
+    });
+    await check('keyboard return hints follow editable fields and preserve authored send semantics', async page => {
+      const result = await page.evaluate(() => {
+        uiAudit.innerHTML = '<form id="hintForm"><input id="hintFirst"><input id="hintLast"><input type="hidden"><input disabled><input readonly><textarea hidden></textarea><fieldset disabled><input></fieldset></form><input id="hintSearch" type="search"><input id="hintSend" enterkeyhint="send"><input id="hintStandalone">';
+        TurtleUI.enhance(uiAudit);
+        const first = hintFirst.getAttribute('enterkeyhint'), last = hintLast.getAttribute('enterkeyhint');
+        hintLast.disabled = true; hintFirst.focus();
+        return { first, last, updated: hintFirst.getAttribute('enterkeyhint'), search: hintSearch.getAttribute('enterkeyhint'), send: hintSend.getAttribute('enterkeyhint'), standalone: hintStandalone.getAttribute('enterkeyhint') };
+      });
+      assert.deepEqual(result, { first: 'next', last: 'done', updated: 'done', search: 'search', send: 'send', standalone: 'done' });
+    });
+    await check('search candidate Enter prevents implicit submission, ordinary Enter still searches', async page => {
+      const result = await page.evaluate(() => {
+        TurtleSearch.open('community');
+        const field = document.querySelector('[data-workspace-search]');
+        const dispatch = extra => { const e = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...extra }); field.dispatchEvent(e); return e.defaultPrevented; };
+        field.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+        const composing = dispatch({ isComposing: true });
+        field.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+        return { composing, legacy: dispatch({ keyCode: 229 }), ordinary: dispatch({}) };
+      });
+      assert.deepEqual(result, { composing: true, legacy: true, ordinary: false });
     });
     await check('IME candidate confirmation cannot choose a market species before text composition ends', async page => {
       await page.evaluate(() => setState({ page: 'marketAdd' }, { skipSave: true }));

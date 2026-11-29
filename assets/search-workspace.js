@@ -183,6 +183,11 @@
     input.addEventListener('input', update);
     input.addEventListener('compositionstart', () => { composing = true; serial++; });
     input.addEventListener('compositionend', () => { composing = false; update(); });
+    input.addEventListener('keydown', event => {
+      // Some keyboards finish composition before dispatching their final Enter
+      // (keyCode 229). Confirming a candidate must not submit the search form.
+      if (event.key === 'Enter' && (composing || event.isComposing || event.keyCode === 229)) event.preventDefault();
+    });
     form.addEventListener('submit', event => { event.preventDefault(); if (!composing && !event.isComposing && form.isConnected) void submit(input.value); });
     form.querySelector('[data-clear-workspace-search]').addEventListener('click', () => { input.value = ''; composing = false; update(); input.focus({ preventScroll: true }); });
     bindBody(document.querySelector('[data-workspace-search-body]'));

@@ -6,12 +6,13 @@
   const typeName = t => ({ sold: '售出', loss: '损耗', purchase: '收购', other: '其他支出' })[t] || t;
   const icons = { egg: '<path d="M20 14c0 5-3.6 8-8 8s-8-3-8-8S8 2 12 2s8 7 8 12Z"/><path d="m7 10 3 3 3-4 4 3"/>', sprout: '<path d="M12 21v-9M12 16C5 16 3 12 3 7c6 0 9 3 9 9ZM12 12c0-6 3-9 9-9 0 6-3 9-9 9Z"/>', grid: '<rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/>', users: '<circle cx="9" cy="8" r="3"/><path d="M3 21v-3a6 6 0 0 1 12 0v3M16 5a3 3 0 0 1 0 6M18 15a5 5 0 0 1 3 4v2"/>', chart: '<path d="M4 3v18h17M9 16v-4M14 16V8M19 16V4"/>', book: '<rect x="5" y="3" width="15" height="18" rx="2"/><path d="M3 7h4M3 12h4M3 17h4M11 8h5M11 12h5"/>', check: '<rect x="3" y="3" width="18" height="18" rx="5"/><path d="m7 12 3 3 7-7"/>', shield: '<path d="m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6zM8 12l3 3 5-6"/>', card: '<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="2"/><path d="M6 16h6M15 9h3M15 13h3"/>', arrow: '<path d="M5 12h14m-5-5 5 5-5 5"/>', clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>', plus: '<path d="M12 5v14M5 12h14"/>' };
   const icon = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name] || icons.grid}</svg>`;
-  const button = (action, label, extra = '', cls = '') => `<button type="button" class="ts-btn ${cls}" data-ts="${action}" ${extra}>${label}</button>`;
+  const button = (action, label, extra = '', cls = '') => `<button type="button" class="ts-btn ${cls}" data-ts="${action}" ${extra}${busy && !/\bdisabled\b/.test(extra) ? ' disabled' : ''}>${label}</button>`;
   const empty = (title, sub) => `<div class="ts-empty">${icon('grid')}<h3>${title}</h3><p>${sub}</p></div>`;
   let host, session = '', teams = [], invitations = [], team = null, selected = '', tab = 'overview', error = '', loaded = false, loading = false, busy = false;
   let sessionGeneration = 0, refreshVersion = 0;
   let month = today().slice(0, 7), species = '', filter = '', actor = '', taskFilter = 'all', dialog = '', editId = '', brandingLogo = '', hasOwn = false;
   let formDraft = null, cardImage = '', cardFilename = '';
+  let formImageDraft = null;
   let syncAt = '', syncNotice = '', saveState = '';
   let linkTarget = {}, breedYear = '', breedSpecies = '', breedMother = '', breedCompare = 'mother';
   let hatchEventId = '', historicalHatch = false, breedingStatus = 'all';
@@ -25,6 +26,7 @@
   function auth() { return host.auth(); }
   function repaint() { if (host?.page() === 'team') host.render(); }
   function reset() {
+    formImageDraft = null;
     tabsScrollLeft = 0;
     teamInfoOpen = true;
     sessionGeneration++; refreshVersion++; species = ''; tab = 'overview';
@@ -53,10 +55,18 @@
       const previousTeam = team;
       teams = result.teams; invitations = result.invitations; hasOwn = result.hasOwnTeam;
       selected = nextSelected; team = nextTeam;
-      if (previousTeam && (previousTeam.id !== team?.id || previousTeam.visibleFrom !== team?.visibleFrom || JSON.stringify(previousTeam.permissions) !== JSON.stringify(team?.permissions))) { dialog = ''; formDraft = null; cardImage = ''; filter = ''; turtleLimit = 120; }
+      if (previousTeam && (previousTeam.id !== team?.id || previousTeam.visibleFrom !== team?.visibleFrom || JSON.stringify(previousTeam.permissions) !== JSON.stringify(team?.permissions))) { dialog = ''; formDraft = null; formImageDraft = null; cardImage = ''; filter = ''; turtleLimit = 120; }
       if (previousTeam && team && previousTeam.id === team.id && previousTeam.revision !== team.revision) syncNotice = '发现团队更新，已同步最新数据';
       syncAt = new Date().toISOString();
-    } catch (e) { if (current()) { error = e.message; team = null; } }
+    } catch (e) {
+      if (current()) {
+        // A transient network failure must not erase an already loaded workspace.
+        // Access rejection is different: immediately remove the cached team.
+        const accessDenied = [401, 403, 404].includes(e.status);
+        error = e.message + (!accessDenied && team ? '；当前显示上次已同步的数据，请重试同步。' : '');
+        if (accessDenied) { team = null; dialog = ''; formDraft = null; formImageDraft = null; cardImage = ''; }
+      }
+    }
     finally { if (current()) { loading = false; loaded = true; repaint(); } }
   }
   async function mutate(action, extra = {}) {
@@ -72,7 +82,7 @@
       if (!current()) return;
       if (result.team) { team = result.team; selected = team.id; }
       if (action === 'accept' && result.accepted) { selected = extra.teamId; tab = 'overview'; }
-      dialog = ''; formDraft = null; saveState = result.message || '保存成功'; host.toast(result.message || '已保存'); await refresh();
+      dialog = ''; formDraft = null; formImageDraft = null; saveState = result.message || '保存成功'; host.toast(result.message || '已保存'); await refresh();
     } catch (e) {
       if (!current()) return;
       saveState = '保存失败：' + e.message + '；填写内容已保留，请核对后重试'; host.toast(e.message);
@@ -315,10 +325,14 @@
       content = `<label class="ts-field"><span>健康状态</span><select name="health">${['健康', '观察', '治疗中'].map(h => `<option ${turtle.health === h ? 'selected' : ''}>${h}</option>`).join('')}</select></label>` + field('体重（g）', 'weight', turtle.weight, 'number', 'min="0" step="0.01"') + field('背甲长度（cm）', 'carapaceLength', turtle.carapaceLength, 'number', 'min="0" step="0.01"');
     }
     if (dialog === 'card') content = '<p class="ts-muted">品牌卡只展示对外档案信息，生成后可保存并分享。</p><label class="ts-checkline"><input type="checkbox" name="growth" checked>展示最近成长记录</label><label class="ts-checkline"><input type="checkbox" name="breeding">展示繁殖摘要</label>';
-    return `<div class="ts-backdrop"><section class="ts-dialog" role="dialog" aria-modal="true" aria-labelledby="ts-dialog-title"><header><h2 id="ts-dialog-title">${titles[dialog]}</h2>${button('close', '×', 'aria-label="关闭"')}</header><form id="ts-form">${content}<button type="submit" class="ts-btn ts-primary ts-wide" ${busy ? 'disabled' : ''}>${busy ? '保存中…' : dialog === 'card' ? '生成并保存分享卡' : '确认保存'}</button></form></section></div>`;
+    const retainedImage = formImageDraft?.dialog === dialog && formImageDraft.id === editId
+      ? `<div data-team-image-draft role="status"><p class="ts-note">已保留图片：${E(formImageDraft.file.name)}，可直接重试保存。</p>${button('image.clear', '移除这张图片')}</div>` : '';
+    return `<div class="ts-backdrop"><section class="ts-dialog" role="dialog" aria-modal="true" aria-labelledby="ts-dialog-title"><header><h2 id="ts-dialog-title">${titles[dialog]}</h2>${button('close', '×', 'aria-label="关闭"')}</header><form id="ts-form">${content}${retainedImage}<button type="submit" class="ts-btn ts-primary ts-wide" ${busy ? 'disabled' : ''}>${busy ? '保存中…' : dialog === 'card' ? '生成并保存分享卡' : '确认保存'}</button></form></section></div>`;
   }
-  async function saveCard(form) {
+  async function saveCard(form, current = () => true) {
+    const requestedTeamName = team.name;
     const { card } = await api('share', { id: editId, growth: form.has('growth'), breeding: form.has('breeding') });
+    if (!current()) return;
     const t = card.turtle, b = card.brand;
     // Render only the server's allowlisted public fields into a flat PNG.
     const canvas = document.createElement('canvas'); canvas.width = 1080; canvas.height = 1440;
@@ -339,10 +353,11 @@
       });
     }
     const [photo, logo] = await Promise.all([loadPhoto(t.photo), loadPhoto(b.logo)]);
+    if (!current()) return;
     box(0, 0, 1080, 1440, 0, '#f6f4ed'); box(38, 38, 1004, 1364, 32, '#fffcf5');
     box(38, 38, 1004, 190, 32, '#184e40');
     if (logo) c.drawImage(logo, 78, 77, 80, 80);
-    label(b.name || team.name, logo ? 181 : 78, 115, 34, '#e9e5cf', logo ? 805 : 880, 600);
+    label(b.name || requestedTeamName, logo ? 181 : 78, 115, 34, '#e9e5cf', logo ? 805 : 880, 600);
     label('龟 场 档 案  /  GROWTH JOURNAL', logo ? 181 : 78, 168, 20, '#acbfad', 820);
     c.save(); c.beginPath(); c.roundRect(78, 264, 924, 420, 20); c.clip();
     if (photo) {
@@ -364,7 +379,10 @@
     label(contact.slice(0, 32), 78, 1295, 26); label(contact.slice(32), 78, 1331, 23, '#74856e');
     label('龟友手账 · 认真记录每一次成长', 78, 1375, 20, '#84937a');
     cardImage = canvas.toDataURL('image/png'); cardFilename = `龟友档案-${String(t.code || '分享').replace(/[^\w\u4e00-\u9fa5-]/g, '')}.png`;
-    await refresh(); dialog = 'card-preview'; formDraft = null; repaint();
+    dialog = 'card-preview'; formDraft = null; repaint();
+    // The card is ready. Refresh its audit entry in the background rather than
+    // leaving the preview controls blocked on another round trip.
+    void refresh();
   }
   async function exportCard() {
     const capacitor = window.Capacitor;
@@ -396,6 +414,14 @@
     const rememberDraft = () => { formDraft = [...form.elements].filter(el => el.name && el.type !== 'file').map(el => ({ name: el.name, value: el.value, checked: el.checked })); };
     form?.addEventListener('input', rememberDraft);
     form?.addEventListener('change', rememberDraft);
+    form?.addEventListener('change', event => {
+      const input = event.target;
+      if (input.type !== 'file' || !['logoFile', 'photoFile'].includes(input.name)) return;
+      form.__teamImageVersion = (form.__teamImageVersion || 0) + 1;
+      form.__teamImageReader?.abort?.();
+      formImageDraft = input.files?.[0] ? { dialog, id: editId, name: input.name, file: input.files[0] } : null;
+      root.querySelector('[data-team-image-draft]')?.remove();
+    });
     const previewPermissions = () => { const out = root.querySelector('[data-permission-preview]'); if (out && form) { const values = Object.fromEntries(new FormData(form)); out.innerHTML = '<strong>保存后生效</strong><p>' + permissionSummary(values, values.visibleFrom, dialog === 'invite' ? '新成员' : team.members.find(m => m.id === editId)?.name || '该成员') + '</p>'; } };
     form?.addEventListener('input', previewPermissions); form?.addEventListener('change', previewPermissions);
     root.querySelectorAll('[data-breed-filter]').forEach(el => el.addEventListener('change', () => { if (el.dataset.breedFilter === 'year') breedYear = el.value; if (el.dataset.breedFilter === 'species') breedSpecies = el.value; if (el.dataset.breedFilter === 'mother') breedMother = el.value; repaint(); }));
@@ -416,7 +442,17 @@
         if (context === 'ledger') { ledgerRange = value; repaint(); } else { reportRange = value; await refresh(); }
         return;
       }
-      if (action === 'close') { dialog = ''; formDraft = null; cardImage = ''; repaint(); return; }
+      if (action === 'close') { dialog = ''; formDraft = null; formImageDraft = null; cardImage = ''; form?.__teamImageReader?.abort?.(); repaint(); return; }
+      if (action === 'image.clear') {
+        formImageDraft = null;
+        if (dialog === 'settings') brandingLogo = team.branding.logo || '';
+        if (form) {
+          form.__teamImageVersion = (form.__teamImageVersion || 0) + 1;
+          form.__teamImageReader?.abort?.();
+          form.querySelectorAll('input[type="file"]').forEach(input => { input.value = ''; });
+        }
+        root.querySelector('[data-team-image-draft]')?.remove(); return;
+      }
       if (action === 'card-save') { try { await exportCard(); } catch (e) { if (e.name !== 'AbortError') host.toast(e.message); } return; }
       if (action === 'refresh') return refresh();
       if (action === 'login') return host.login();
@@ -434,7 +470,7 @@
       if (action === 'ledger.delete' && window.confirm('确定删除这笔日常支出？')) return mutate('ledger', { id: b.dataset.id, kind: 'delete' });
       if (action === 'approve') return mutate('approval', { id: b.dataset.id, approve: true });
       if (action === 'reject') { dialog = 'approval-reject'; editId = b.dataset.id; formDraft = null; repaint(); return; }
-      if (['invite', 'member', 'settings', 'task', 'ledger', 'turtle', 'card', 'breeding', 'hatch', 'memo', 'turtle-detail'].includes(action)) { dialog = action; editId = b.dataset.id || ''; if (action === 'hatch') { hatchEventId = crypto.randomUUID(); historicalHatch = b.dataset.historical === 'true'; } brandingLogo = team.branding.logo || ''; formDraft = null; repaint(); setTimeout(() => document.querySelector('.ts-dialog input, .ts-dialog select')?.focus(), 0); }
+      if (['invite', 'member', 'settings', 'task', 'ledger', 'turtle', 'card', 'breeding', 'hatch', 'memo', 'turtle-detail'].includes(action)) { dialog = action; editId = b.dataset.id || ''; if (action === 'hatch') { hatchEventId = crypto.randomUUID(); historicalHatch = b.dataset.historical === 'true'; } brandingLogo = team.branding.logo || ''; formDraft = null; formImageDraft = null; repaint(); setTimeout(() => document.querySelector('.ts-dialog input, .ts-dialog select')?.focus(), 0); }
     };
     root.querySelector('[data-team-select]')?.addEventListener('change', e => { selected = e.target.value; tab = 'overview'; refresh(); });
     root.querySelectorAll('[data-period-mode]').forEach(el => el.addEventListener('change', async e => {
@@ -449,16 +485,59 @@
     root.querySelector('[data-actor]')?.addEventListener('change', e => { actor = e.target.value; repaint(); });
     root.querySelector('[data-filter]')?.addEventListener('change', e => { filter = e.target.value; repaint(); });
     root.querySelector('#ts-form')?.addEventListener('submit', async e => {
-      e.preventDefault(); if (busy) return;
-      const f = new FormData(e.target), values = Object.fromEntries(f);
-      formDraft = [...e.target.elements].filter(el => el.name && el.type !== 'file').map(el => ({ name: el.name, value: el.value, checked: el.checked }));
+      e.preventDefault(); if (busy || e.target.__teamPreparingImage) return;
+      const submittedForm = e.target, action = dialog, submittedId = editId;
+      const generation = sessionGeneration, teamId = selected, submittedSession = session;
+      const imageVersion = submittedForm.__teamImageVersion || 0;
+      const current = () => generation === sessionGeneration && submittedSession === session &&
+        submittedSession === `${auth().phone}:${auth().token}` && host.page() === 'team' &&
+        submittedForm.isConnected && dialog === action && editId === submittedId && selected === teamId &&
+        (submittedForm.__teamImageVersion || 0) === imageVersion;
+      const f = new FormData(submittedForm), values = Object.fromEntries(f);
+      if (formImageDraft?.dialog === action && formImageDraft.id === submittedId && !f.get(formImageDraft.name)?.size)
+        f.set(formImageDraft.name, formImageDraft.file);
+      formDraft = [...submittedForm.elements].filter(el => el.name && el.type !== 'file').map(el => ({ name: el.name, value: el.value, checked: el.checked }));
       if (dialog === 'approval-reject') { await mutate('approval', { id: editId, approve: false, reason: values.reason }); return; }
-      if (dialog === 'card') { busy = true; try { await saveCard(f); } catch (err) { host.toast(err.message); } finally { busy = false; repaint(); } return; }
+      if (dialog === 'card') {
+        busy = true;
+        const submit = submittedForm.querySelector('button[type="submit"]');
+        if (submit) { submit.disabled = true; submit.textContent = '正在生成档案卡…'; submit.setAttribute('aria-busy', 'true'); }
+        try { await saveCard(f, current); }
+        catch (err) { if (current()) host.toast(err.message); }
+        finally { if (generation === sessionGeneration) { busy = false; repaint(); } }
+        return;
+      }
+      const controls = [];
+      const readImage = file => {
+        if (file.size > 400000 || !['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) throw new Error('请上传 400KB 以内的 PNG、JPEG 或 WebP 图片');
+        submittedForm.__teamPreparingImage = true;
+        submittedForm.querySelectorAll('button[type="submit"]').forEach(button => {
+          controls.push({ button, disabled: button.disabled, text: button.textContent, busy: button.getAttribute('aria-busy') });
+          button.disabled = true; button.textContent = '正在读取图片…'; button.setAttribute('aria-busy', 'true');
+        });
+        return new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          submittedForm.__teamImageReader = reader;
+          const timer = setTimeout(() => {
+            reader.onload = reader.onerror = reader.onabort = null;
+            reader.abort?.(); reject(new Error('图片读取超时，请重新选择图片后重试'));
+          }, 15000);
+          reader.onload = () => {
+            clearTimeout(timer);
+            if (typeof reader.result === 'string' && reader.result.startsWith('data:image/')) resolve(reader.result);
+            else reject(new Error('图片读取失败，请重新选择图片后重试'));
+          };
+          reader.onerror = reader.onabort = () => { clearTimeout(timer); reject(new Error('图片读取失败，请重新选择图片后重试')); };
+          try { reader.readAsDataURL(file); } catch (err) { clearTimeout(timer); reject(err); }
+        });
+      };
+      try {
       if (dialog === 'settings') {
         const file = f.get('logoFile');
         if (file?.size) {
-          if (file.size > 400000 || !['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) return host.toast('请上传 400KB 以内的 PNG、JPEG 或 WebP 图片');
-          brandingLogo = await new Promise(resolve => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.readAsDataURL(file); });
+          const image = await readImage(file);
+          if (!current()) return;
+          brandingLogo = image;
         }
         values.logo = brandingLogo; values.approvalRequired = f.has('approvalRequired'); delete values.logoFile;
       }
@@ -469,15 +548,26 @@
         values.incubationClosed = f.has('incubationClosed'); values.removePhoto = f.has('removePhoto');
         const file = f.get('photoFile'); delete values.photoFile;
         if (file?.size) {
-          if (file.size > 400000 || !['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) return host.toast('请上传 400KB 以内的 PNG、JPEG 或 WebP 图片');
-          values.photo = await new Promise(resolve => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.readAsDataURL(file); });
+          values.photo = await readImage(file);
+          if (!current()) return;
         }
       }
       if (dialog === 'memo') values.repeat = f.get('repeat') === 'true';
       if (dialog === 'hatch') values.linkHistorical = historicalHatch;
       if (editId) values.id = editId;
       if (dialog === 'ledger') values.kind = editId ? 'edit' : 'add';
-      await mutate(dialog, values);
+      if (current()) await mutate(action, values);
+      } catch (err) { if (current()) host.toast(err.message || '图片读取失败，请重试'); }
+      finally {
+        submittedForm.__teamPreparingImage = false;
+        submittedForm.__teamImageReader = null;
+        for (const saved of controls) {
+          if (!saved.button.isConnected) continue;
+          saved.button.disabled = saved.disabled; saved.button.textContent = saved.text;
+          if (saved.busy === null) saved.button.removeAttribute('aria-busy');
+          else saved.button.setAttribute('aria-busy', saved.busy);
+        }
+      }
     });
     if (formDraft) for (const value of formDraft) {
       const input = root.querySelector('#ts-form')?.elements.namedItem(value.name);
@@ -486,7 +576,8 @@
     host.bindArchivePicker?.();
     previewPermissions();
     root.onkeydown = e => {
-      if (e.key === 'Escape' && dialog && !busy) { dialog = ''; repaint(); }
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === 'Escape' && dialog && !busy) { dialog = ''; formDraft = null; formImageDraft = null; form?.__teamImageReader?.abort?.(); repaint(); }
       if (e.key === 'Tab' && dialog) {
         const nodes = [...root.querySelectorAll('.ts-dialog button:not(:disabled), .ts-dialog input, .ts-dialog select')].filter(node => !node.disabled && node.getClientRects().length);
         const first = nodes[0], last = nodes[nodes.length - 1];

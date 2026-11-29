@@ -17,6 +17,7 @@ function rememberRecordFormBaselines() {
 }
 
 function recordPageHasChanges() {
+  if (state.page === 'bulkMeasurements' && typeof bulkMeasurementHasChanges === 'function' && bulkMeasurementHasChanges()) return true;
   return [...$app.querySelectorAll(recordFormSelector)].some(form =>
     !form.__breedingDetailSaved && !form.__breedingSaved && !form.__ledgerSaved && !form.__poolSaved && !form.__turtleDetailSaved &&
     recordFormBaselines.has(form) && recordFormBaselines.get(form) !== recordFormSignature(form));
@@ -24,7 +25,10 @@ function recordPageHasChanges() {
 
 function canLeaveRecordPage() {
   const allowed = !(recordPageHasChanges() || window.TurtleWeather?.hasChanges()) || confirm('本页有尚未保存的内容，确定返回上一页吗？');
-  if (allowed) window.TurtleWeather?.discardDraft();
+  if (allowed) {
+    window.TurtleWeather?.discardDraft();
+    if (state.page === 'bulkMeasurements' && typeof discardBulkMeasurementDraft === 'function') discardBulkMeasurementDraft();
+  }
   return allowed;
 }
 
@@ -201,13 +205,13 @@ function bindWorkspaceUI() {
     form.addEventListener('change', updateAccountSaveStatus);
   });
   carriedRecordBaselines.clear();
-  if (state.loggedInPhone && ['home', 'list', 'add', 'turtleDetail', 'memos', 'ledger', 'ledgerDetail', 'breeding', 'breedingAdd', 'breedingDetail', 'pools', 'poolAdd', 'growth', 'mine'].includes(state.page)) {
+  if (state.loggedInPhone && ['home', 'list', 'add', 'turtleDetail', 'memos', 'ledger', 'ledgerDetail', 'breeding', 'breedingAdd', 'breedingDetail', 'pools', 'poolAdd', 'growth', 'mine', 'bulkMeasurements'].includes(state.page)) {
     const main = $app.querySelector('main');
     if (main && !main.querySelector('[data-account-save-status]')) {
       const button = document.createElement('button');
       button.type = 'button'; button.className = 'work-save-status'; button.dataset.accountSaveStatus = '';
       button.setAttribute('aria-label', '查看保存和同步状态');
-      button.onclick = () => setState({ page: 'sync' });
+      button.onclick = () => { if (state.page !== 'bulkMeasurements' || canLeaveRecordPage()) setState({ page: 'sync' }); };
       const inlineStatus = main.querySelector('.care-workbench .workspace-heading');
       if (inlineStatus) inlineStatus.append(button);
       else main.prepend(button);

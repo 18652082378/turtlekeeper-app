@@ -186,6 +186,11 @@ html .phone-shell .announcement-admin-card > * { min-width: 0; }
 html .phone-shell :is(.danger-link, .text-danger) { color: var(--ui-danger) !important; }
 /* Enlarge independent tap targets, leaving the dense alphabet index compact. */
 html .phone-shell :is(.turtle-row, .breeding-row) .more-btn { width: 44px !important; min-width: 44px !important; height: 44px !important; min-height: 44px !important; top: 0 !important; right: 0 !important; }
+/* The archive menu keeps its tap area without drawing a second card. */
+html #app .home-archive-section .turtle-row .more-btn { border: 0 !important; border-radius: 0 !important; background: transparent !important; box-shadow: none !important; }
+html #app .home-archive-section,
+html #app .home-archive-section .filter-dock { border: 0 !important; border-radius: 0 !important; background: transparent !important; box-shadow: none !important; }
+html #app .home-archive-section .filter-dock { padding: 0 !important; }
 html .phone-shell :is(.market-top-add, .market-favorite-button) { min-width: 44px; min-height: 44px; }
 html .phone-shell .growth-filter-row > button { min-height: 44px; }
 html .phone-shell .growth-filter-row > button.active { background: var(--ui-primary-fill) !important; color: #fff !important; }
