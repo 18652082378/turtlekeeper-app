@@ -10,9 +10,11 @@ const origin = 'https://focus-motion.test';
 (async () => {
   const browser = await launchBrowser();
   const results = [];
+  let activePage;
   try {
     for (const width of [280, 390, 720]) {
       const page = await browser.newPage({ viewport: { width, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: 'no-preference' });
+      activePage = page;
       const errors = [];
       page.on('pageerror', e => errors.push(e.message));
       await page.route('**/*', route => {
@@ -83,8 +85,21 @@ const origin = 'https://focus-motion.test';
         const field = document.querySelector('#dialog-last'); field.focus({ preventScroll: true }); keyboard(450); await frames(24);
         const rect = document.querySelector('.content-report-dialog').getBoundingClientRect();
         const dialog = { center: center(field), top: Math.max(12, rect.top + 8), bottom: Math.min(438, rect.bottom - 8), pageBefore, pageAfter: document.scrollingElement.scrollTop };
-        return { first, trace, settled, switched, last, manual, cleared, dialog };
+        // WebKit exposes integral scrollTop values. A tiny first-frame step can
+        // round to zero while the field is still visibly short of its target.
+        // Reproduce that geometry without depending on the host's refresh rate.
+        const scroller = field.closest('[role="dialog"]');
+        const target = (dialog.top + dialog.bottom) / 2;
+        scroller.scrollTop += center(field) - target - 8;
+        trackMobileInput(null); trackMobileInput(field);
+        const beforeTinyStep = scroller.scrollTop;
+        scrollFocusedInput(field, scroller, dialog.top, dialog.bottom, .001);
+        const tinyStep = { before: beforeTinyStep, after: scroller.scrollTop, moving: mobileInputFocus.moving, error: center(field) - target };
+        viewport.dispatchEvent(new Event('resize')); await frames(24);
+        const recovered = { center: center(field), target, pageAfter: document.scrollingElement.scrollTop };
+        return { first, trace, settled, switched, last, manual, cleared, dialog, tinyStep, recovered };
       });
+      results.push({ width, ...result });
       assert.ok(result.first.moved > 1, JSON.stringify(result));
       for (const stage of [result.settled, result.switched, result.last]) assert.ok(Math.abs(stage.center - stage.target) < 4, JSON.stringify(result));
       assert.ok(result.settled.headerTop >= -1, JSON.stringify(result));
@@ -93,11 +108,20 @@ const origin = 'https://focus-motion.test';
       assert.equal(result.cleared, true);
       assert.ok(Math.abs(result.dialog.center - (result.dialog.top + result.dialog.bottom) / 2) < 4, JSON.stringify(result));
       assert.equal(result.dialog.pageBefore, result.dialog.pageAfter);
+      assert.equal(result.tinyStep.before, result.tinyStep.after, 'fixture must exercise a rounded-away scroll step');
+      assert.ok(result.tinyStep.error > 4, JSON.stringify(result));
+      assert.equal(result.tinyStep.moving, true, 'rounded-away scroll must keep the next animation frame scheduled');
+      assert.ok(Math.abs(result.recovered.center - result.recovered.target) < 4, JSON.stringify(result));
+      assert.equal(result.dialog.pageBefore, result.recovered.pageAfter);
       assert.deepEqual(errors, []);
-      results.push({ width, ...result });
       await page.close();
+      activePage = null;
     }
-    recordResult(root, 'input-focus-motion.json', { results });
+    recordResult(root, 'input-focus-motion.json', { status: 'passed', results });
     console.log(`PASS ${engine}: movement in first two frames, keyboard animation tracking, centered purchase fields and last field, rapid switching, gesture cancellation, fixed headers and dialog isolation at 280/390/720px`);
+  } catch (error) {
+    recordResult(root, 'input-focus-motion.json', { status: 'failed', results, error: { message: error.message, stack: error.stack } });
+    if (activePage) await activePage.screenshot({ path: path.join(root, 'output', `input-focus-motion-${engine}-failure.png`) }).catch(() => {});
+    throw error;
   } finally { await browser.close(); }
 })().catch(e => { console.error(e); process.exitCode = 1; });

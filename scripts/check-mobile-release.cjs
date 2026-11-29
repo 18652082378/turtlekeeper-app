@@ -133,6 +133,11 @@ if (!args.includes('--prepare-only')) {
     try { run(script); } catch (e) { failures.push(e.message); }
   }
   if (failures.length) {
+    for (const engine of ['webkit', 'chromium']) {
+      if (!failures.some(message => message.startsWith('scripts/test-input-focus-motion.cjs failed') && message.includes('[' + engine + ']'))) continue;
+      const file = path.join(root, 'output', 'input-focus-motion' + (engine === 'webkit' ? '-webkit' : '') + '.json');
+      if (fs.existsSync(file)) console.error('FAILED INPUT FOCUS DETAILS ' + engine + ': ' + fs.readFileSync(file, 'utf8'));
+    }
     if (failures.some(message => message.startsWith('scripts/test-api-workflows.js failed'))) {
       const file = path.join(root, 'output/api-workflow-qa/results.json');
       if (fs.existsSync(file)) {

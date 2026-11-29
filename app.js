@@ -19951,8 +19951,10 @@ function scrollFocusedInput(field, scroller, top, bottom, fraction = 1, center =
   const distance = target - before;
   if (Math.abs(distance) <= 1) return;
   scroller.scrollTo({ top: before + distance * fraction, behavior: "instant" });
-  // A clamped/non-scrollable ancestor must not keep the animation alive.
-  if (mobileInputFocus && Math.abs(scroller.scrollTop - before) > .1 && Math.abs(target - scroller.scrollTop) > 1)
+  // The target is already clamped to this scroller's range. WebKit can round a
+  // small first-frame step to zero: that is not convergence. Keep the next RAF
+  // while a reachable distance remains, even when this frame made no movement.
+  if (mobileInputFocus && Math.abs(target - scroller.scrollTop) > 1)
     mobileInputFocus.moving = true;
 }
 

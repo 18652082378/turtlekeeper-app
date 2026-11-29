@@ -82,6 +82,8 @@ workflows:
       - output/chat-send-qa/**/*
       - output/archive-price-privacy/**/*
       - output/navigation-freshness*.json
+      - output/input-focus-motion*.json
+      - output/input-focus-motion*-failure.png
       - output/api-workflow-qa/results.json
       - /Users/builder/Library/Developer/Xcode/DerivedData/**/Build/**/*.dSYM
     publishing:
