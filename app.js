@@ -19846,6 +19846,7 @@ let mobileKeyboardBaseWidth = 0;
 let mobileInputFocus = null;
 let mobileInputLayer = null;
 let mobileInputScrollSpace = null;
+let mobileInputPointerActive = false;
 
 function mobileEditableField(element) {
   if (!(element instanceof HTMLElement) || element.closest("[inert], [aria-hidden='true']") || element.matches(":disabled, [readonly], [inputmode='none']")) return null;
@@ -19968,6 +19969,10 @@ function forumComposerViewportState(layoutHeight, viewport, focused, baseHeight 
 }
 
 function syncMobileKeyboardUI() {
+  // Do not change a pressed control's geometry between pointer-down and click.
+  // In particular, removing the previous field's trailing space can clamp its
+  // scroller and move a checkbox/button away before the native click lands.
+  if (mobileInputPointerActive) return;
   const active = document.activeElement;
   const editable = Boolean(mobileEditableField(active));
   const viewport = window.visualViewport;
@@ -20002,6 +20007,7 @@ function setupMobileKeyboardGuard() {
   document.body.dataset.keyboardGuardBound = "true";
   let viewportFrame = 0;
   let focusOutTimer = 0;
+  let pointerSequence = 0;
   const scheduleViewport = () => {
     // Safari sends focus, resize and visualViewport scroll in the same frame
     // while the keyboard animates. Measure once, then update the fixed layers.
@@ -20016,12 +20022,33 @@ function setupMobileKeyboardGuard() {
     window.clearTimeout(focusOutTimer);
     viewportFrame = focusOutTimer = 0;
     mobileInputFocus = null;
+    mobileInputPointerActive = false;
     setMobileInputScrollSpace(null, 0);
   };
   const focusField = () => {
     trackMobileInput(document.activeElement);
     scheduleViewport();
   };
+  const pressField = () => {
+    pointerSequence++;
+    mobileInputPointerActive ||= Boolean(mobileInputFocus || mobileInputScrollSpace);
+    mobileInputFocus = null;
+  };
+  const releaseField = () => {
+    const sequence = pointerSequence;
+    // Let the native click and any label activation finish in the current task.
+    // This is a frame boundary, not a keyboard-delay timer.
+    requestAnimationFrame(() => {
+      if (sequence !== pointerSequence) return;
+      mobileInputPointerActive = false;
+      scheduleViewport();
+    });
+  };
+  for (const name of ['pointerdown', 'mousedown', 'touchstart'])
+    document.addEventListener(name, pressField, { capture: true, passive: true });
+  for (const name of ['pointerup', 'mouseup', 'touchend', 'pointercancel', 'touchcancel', 'click'])
+    document.addEventListener(name, releaseField, { capture: true, passive: true });
+  window.addEventListener('blur', releaseField);
   document.addEventListener("focusin", focusField, true);
   document.addEventListener("click", event => {
     const field = mobileEditableField(document.activeElement);

@@ -97,7 +97,22 @@ const origin = 'https://focus-motion.test';
         const tinyStep = { before: beforeTinyStep, after: scroller.scrollTop, moving: mobileInputFocus.moving, error: center(field) - target };
         viewport.dispatchEvent(new Event('resize')); await frames(24);
         const recovered = { center: center(field), target, pageAfter: document.scrollingElement.scrollTop };
-        return { first, trace, settled, switched, last, manual, cleared, dialog, tinyStep, recovered };
+        // Pressing a control takes priority over the previous field's motion.
+        // Keep the padding too: removing it between down and up can clamp the
+        // scroll position and move the intended checkbox away from the pointer.
+        const control = document.createElement('input'); control.type = 'checkbox';
+        scroller.append(control);
+        trackMobileInput(null); trackMobileInput(field);
+        scroller.scrollTop = scroller.scrollHeight;
+        control.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1 }));
+        control.focus({ preventScroll: true });
+        const pressedAt = control.getBoundingClientRect().top;
+        await frames(4);
+        const pressed = { top: control.getBoundingClientRect().top, before: pressedAt, stopped: mobileInputFocus === null };
+        control.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1 }));
+        control.click(); await frames(3);
+        pressed.checked = control.checked;
+        return { first, trace, settled, switched, last, manual, cleared, dialog, tinyStep, recovered, pressed };
       });
       results.push({ width, ...result });
       assert.ok(result.first.moved > 1, JSON.stringify(result));
@@ -113,6 +128,9 @@ const origin = 'https://focus-motion.test';
       assert.equal(result.tinyStep.moving, true, 'rounded-away scroll must keep the next animation frame scheduled');
       assert.ok(Math.abs(result.recovered.center - result.recovered.target) < 4, JSON.stringify(result));
       assert.equal(result.dialog.pageBefore, result.recovered.pageAfter);
+      assert.equal(result.pressed.stopped, true, 'press must immediately cancel the previous field motion');
+      assert.equal(result.pressed.top, result.pressed.before, 'pressed control must not move before release');
+      assert.equal(result.pressed.checked, true);
       assert.deepEqual(errors, []);
       await page.close();
       activePage = null;
