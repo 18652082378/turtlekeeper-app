@@ -1,4 +1,26 @@
 workflows:
+  mediation-diagnostics:
+    name: WebKit Mediation Diagnostics
+    instance_type: mac_mini_m2
+    max_build_duration: 20
+    environment:
+      node: 24
+      xcode: latest
+    scripts:
+      - name: Install isolated test dependencies
+        script: npm ci
+      - name: Build local test resources
+        script: npm run build
+      - name: Reproduce mediation retry on macOS WebKit
+        script: |
+          set -e
+          npx playwright install webkit
+          for attempt in 1 2 3 4 5 6 7 8 9 10; do
+            echo "WebKit mediation attempt $attempt"
+            BROWSER_ENGINE=webkit MOBILE_UI_PLATFORM=ios node scripts/test-mediation-applications-ui.cjs
+          done
+    artifacts:
+      - output/mediation-ui-*/**/*
   ios-testflight:
     name: iOS TestFlight
     instance_type: mac_mini_m2
@@ -84,6 +106,7 @@ workflows:
       - output/navigation-freshness*.json
       - output/input-focus-motion*.json
       - output/input-focus-motion*-failure.png
+      - output/mediation-ui-*/**/*
       - output/api-workflow-qa/results.json
       - /Users/builder/Library/Developer/Xcode/DerivedData/**/Build/**/*.dSYM
     publishing:

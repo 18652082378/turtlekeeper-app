@@ -7,7 +7,8 @@ const { runtime } = require('./mediation-test-runtime.cjs');
 (async () => {
   const r = await runtime(), browser = await launchBrowser();
   const out = path.join(root, 'output/mediation-ui-' + engine); fs.mkdirSync(out, { recursive: true });
-  const checks = [], errors = [];
+  const checks = [], errors = [], requests = [];
+  let activePage;
   try {
     const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
     let createRequests = 0, holdCreate = false, releaseCreate, failNextList = false, holdList = false, releaseList, loseCreateAck = false, malformedList = false, holdUpdate = false, releaseUpdate;
@@ -21,6 +22,7 @@ const { runtime } = require('./mediation-test-runtime.cjs');
         if (url.pathname.endsWith('/list') && malformedList) { malformedList = false; return route.fulfill({ json: { ok: true } }); }
         if (url.pathname.endsWith('/create')) {
           createRequests++;
+          requests.push({ action: 'create', note: route.request().postDataJSON().note, requestId: route.request().postDataJSON().requestId });
           sentCreateKeys.push(route.request().postDataJSON().requestId);
           if (holdCreate) await new Promise(resolve => releaseCreate = resolve);
           if (loseCreateAck) { loseCreateAck = false; await route.fetch(); return route.fulfill({ status: 503, json: { ok: false, message: '测试回执丢失，请保留内容重试' } }); }
@@ -33,6 +35,11 @@ const { runtime } = require('./mediation-test-runtime.cjs');
       return route.continue();
     });
     const page = await context.newPage(); page.setDefaultTimeout(10000); page.on('pageerror', e => errors.push(e.message));
+    activePage = page;
+    page.on('response', async response => {
+      if (!response.url().endsWith('/api/mediation/create')) return;
+      requests.push({ action: 'create-response', status: response.status(), message: (await response.json().catch(() => ({}))).message });
+    });
     await page.goto(r.base + '/?skipIntro=1');
     const seed = async (name, target = 'mine', extra = {}) => page.evaluate(({ name, target, extra, base, phone, token, listing }) => {
       dismissTradeIntro?.(); TurtleReleaseNotes.cancel();
@@ -164,5 +171,10 @@ const { runtime } = require('./mediation-test-runtime.cjs');
     fs.writeFileSync(path.join(out, 'results.json'), JSON.stringify({ checkedAt: new Date().toISOString(), engine, nativeDevice: false, checks, errors }, null, 2));
     console.log('PASS mediation UI ' + engine + ': ' + checks.join('; ') + '.');
     await context.close();
+  } catch (error) {
+    const form = await activePage?.evaluate(() => ({ page: state.page, error: document.querySelector('[data-mediation-form-error]')?.textContent, fields: [...document.querySelectorAll('[data-mediation-apply] input,[data-mediation-apply] textarea')].map(el => ({ name: el.name, value: el.value, disabled: el.disabled, valid: el.validity.valid })) })).catch(() => null);
+    fs.writeFileSync(path.join(out, 'failure.json'), JSON.stringify({ checks, errors, requests, form, message: error.message, stack: error.stack }, null, 2));
+    await activePage?.screenshot({ path: path.join(out, 'failure.png'), fullPage: true }).catch(() => {});
+    throw error;
   } finally { await browser.close(); await r.stop(); }
 })().catch(e => { console.error(e); process.exitCode = 1; });
