@@ -36,7 +36,8 @@ public class TurtleEdgeBackPlugin: CAPPlugin, CAPBridgedPlugin, UIGestureRecogni
     private func keyboardViewportFrame(bounds: CGRect, keyboard: CGRect, duration: Double, curve: Int, startedAt: Double) -> [String: Any] {
         let overlap = bounds.intersection(keyboard)
         let docked = !overlap.isNull && keyboard.maxY >= bounds.maxY - 1 && overlap.width >= bounds.width * 0.8
-        return ["height": docked ? Double(overlap.height) : 0, "duration": duration, "curve": curve, "startedAt": startedAt]
+        let height: Double = docked ? Double(overlap.height) : 0
+        return ["height": height, "duration": duration, "curve": curve, "startedAt": startedAt]
     }
 
     // Share the system keyboard's end frame and animation clock. The web layer
