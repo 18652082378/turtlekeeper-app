@@ -24,10 +24,52 @@ public class TurtleEdgeBackPlugin: CAPPlugin, CAPBridgedPlugin, UIGestureRecogni
     private var priorScrollEnabled: Bool?
     private var pendingBridgeEvents: [[String: Any]] = []
     private var bridgeEventInFlight = false
+    private var pendingKeyboardFrame: [String: Any]?
+    private var keyboardFrameInFlight = false
 
     override public func load() {
         DispatchQueue.main.async { [weak self] in self?.installRecognizer() }
         NotificationCenter.default.addObserver(self, selector: #selector(interrupt), name: UIApplication.willResignActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(keyboardFrameChanged(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
+    }
+
+    private func keyboardViewportFrame(bounds: CGRect, keyboard: CGRect, duration: Double, curve: Int, startedAt: Double) -> [String: Any] {
+        let overlap = bounds.intersection(keyboard)
+        let docked = !overlap.isNull && keyboard.maxY >= bounds.maxY - 1 && overlap.width >= bounds.width * 0.8
+        return ["height": docked ? Double(overlap.height) : 0, "duration": duration, "curve": curve, "startedAt": startedAt]
+    }
+
+    // Share the system keyboard's end frame and animation clock. The web layer
+    // owns its inner scroll areas; Capacitor must not resize the root later.
+    @objc private func keyboardFrameChanged(_ notification: Notification) {
+        guard let webView = bridge?.webView, let window = webView.window,
+              let frame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
+        let inWindow = window.convert(frame, from: window.screen.coordinateSpace)
+        let keyboard = webView.convert(inWindow, from: window)
+        let detail = keyboardViewportFrame(bounds: webView.bounds, keyboard: keyboard,
+            duration: notification.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0,
+            curve: notification.userInfo?[UIResponder.keyboardAnimationCurveUserInfoKey] as? Int ?? 0,
+            startedAt: Date().timeIntervalSince1970 * 1000)
+        pendingKeyboardFrame = detail
+        drainKeyboardFrames()
+    }
+
+    private func drainKeyboardFrames() {
+        guard !keyboardFrameInFlight, let detail = pendingKeyboardFrame else { return }
+        guard let webView = bridge?.webView else { pendingKeyboardFrame = nil; return }
+        pendingKeyboardFrame = nil
+        guard let bytes = try? JSONSerialization.data(withJSONObject: detail),
+              let json = String(data: bytes, encoding: .utf8) else { return }
+        keyboardFrameInFlight = true
+        webView.evaluateJavaScript("window.dispatchEvent(new CustomEvent('turtle-native-keyboard-frame', {detail: \(json)}));") { [weak self] _, _ in
+            let resume = { [weak self] in
+                guard let self = self else { return }
+                self.keyboardFrameInFlight = false
+                self.drainKeyboardFrames()
+            }
+            if Thread.isMainThread { resume() }
+            else { DispatchQueue.main.async(execute: resume) }
+        }
     }
 
     private func installRecognizer() {

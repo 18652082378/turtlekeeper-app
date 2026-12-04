@@ -8811,8 +8811,8 @@ function pageOperations() {
   const tabs = [["analytics", "增长"], ["market", "集市"], ["feedback", "反馈"], ["safety", "安全"], ["health", "服务"], ["chats", "聊天"]];
   return `
     ${topbar("运营中心", true)}
-    <div class="content"><button class="secondary" type="button" data-page="mediation" data-mediation-all>查看全部中介申请</button></div>
     <main class="content page-fresh operations-page">
+      <div class="operations-admin-actions"><button class="secondary" type="button" data-page="mediation" data-mediation-all>查看全部中介申请</button></div>
       <section class="page-intro compact-intro"><div><p class="eyebrow dark">仅管理员可见</p><h2>运营中心</h2><p>查看今日使用情况，以及用户围绕商品的聊天记录。</p></div></section>
       <section class="memo-tabs operations-tabs">${tabs.map(([key, label]) => `<button class="tab ${tab === key ? "active" : ""}" type="button" data-operations-tab="${key}">${label}</button>`).join("")}</section>
       ${["analytics", "market"].includes(tab) ? operationsDatePicker(operationsDate) : ""}
@@ -8885,7 +8885,9 @@ function marketAlertsContext() {
     } };
 }
 
-// Keep iOS tab chrome out of the root WebKit scrolling layer.
+// Keep all native iOS page chrome out of WebKit's keyboard-driven root scroll.
+// Forms need the same stationary shell as tabs, before an input is touched.
+let iosNativeScrollDisabled;
 function iosTabScroller() {
   return document.documentElement.classList.contains("ios-tab-scroll")
     ? $app.querySelector(":scope > main") : null;
@@ -8893,11 +8895,21 @@ function iosTabScroller() {
 
 function syncIOSTabScroll() {
   const main = $app.querySelector(":scope > main");
-  const active = !forceUpdateState.required && window.Capacitor?.getPlatform?.() === "ios" &&
-    window.Capacitor?.isNativePlatform?.() === true &&
-    (BOTTOM_NAV_ROOT_PAGES.has(state.page) || state.page === "mine") &&
-    Boolean(main && $app.querySelector(":scope > .bottom-nav"));
+  const nativeIOS = window.Capacitor?.getPlatform?.() === "ios" && window.Capacitor?.isNativePlatform?.() === true;
+  const active = !forceUpdateState.required && nativeIOS && Boolean(main && $app.querySelector(":scope > .topbar"));
   document.documentElement.classList.toggle("ios-tab-scroll", active);
+  document.documentElement.classList.toggle("ios-page-scroll", active && !$app.querySelector(":scope > .bottom-nav"));
+  if (nativeIOS && iosNativeScrollDisabled !== active) {
+    const keyboard = window.Capacitor.Plugins?.Keyboard || window.Capacitor.registerPlugin?.("Keyboard");
+    if (keyboard?.setScroll) {
+      iosNativeScrollDisabled = active;
+      // Native root scrolling and DOM input centering must not compete. Inner
+      // content/dialog scrollers retain normal touch, selection and inertia.
+      Promise.resolve(keyboard.setScroll({ isDisabled: active })).catch(() => {
+        if (iosNativeScrollDisabled === active) iosNativeScrollDisabled = undefined;
+      });
+    }
+  }
   if (active && state.page === "mine") {
     const profile = $app.querySelector(":scope > .space-profile-card");
     if (profile) main.prepend(profile);
@@ -19843,10 +19855,37 @@ function setupUniversalMediaPreview() {
 
 let mobileKeyboardBaseHeight = 0;
 let mobileKeyboardBaseWidth = 0;
+let mobileIOSKeyboardHeight = 0;
+let mobileIOSKeyboardMotion = null;
 let mobileInputFocus = null;
 let mobileInputLayer = null;
 let mobileInputScrollSpace = null;
 let mobileInputPointerActive = false;
+
+function hasNativeIOSKeyboardFrames() {
+  return window.Capacitor?.getPlatform?.() === "ios" && window.Capacitor?.isNativePlatform?.() === true &&
+    window.Capacitor?.isPluginAvailable?.("TurtleEdgeBack") === true;
+}
+
+function mobileKeyboardFrameHeight(now = performance.now()) {
+  const motion = mobileIOSKeyboardMotion;
+  if (!motion) return mobileIOSKeyboardHeight;
+  const progress = Math.max(0, Math.min(1, (now - motion.started) / motion.duration));
+  if (progress >= 1) { mobileIOSKeyboardMotion = null; return mobileIOSKeyboardHeight; }
+  const points = { 0: [.42, 0, .58, 1], 1: [.42, 0, 1, 1], 2: [0, 0, .58, 1] }[motion.curve];
+  let eased = progress;
+  if (motion.curve !== 3) {
+    const [x1, y1, x2, y2] = points || [.25, .1, .25, 1];
+    const bezier = (t, p1, p2) => 3 * (1 - t) * (1 - t) * t * p1 + 3 * (1 - t) * t * t * p2 + t * t * t;
+    let low = 0, high = 1;
+    for (let i = 0; i < 12; i++) {
+      const middle = (low + high) / 2;
+      if (bezier(middle, x1, x2) < progress) low = middle; else high = middle;
+    }
+    eased = bezier((low + high) / 2, y1, y2);
+  }
+  return motion.from + (motion.to - motion.from) * eased;
+}
 
 function mobileEditableField(element) {
   if (!(element instanceof HTMLElement) || element.closest("[inert], [aria-hidden='true']") || element.matches(":disabled, [readonly], [inputmode='none']")) return null;
@@ -19868,7 +19907,8 @@ function trackMobileInput(element) {
   // A focus event followed by its synthetic click is one interaction. Keep the
   // same motion clock rather than restarting the alignment on that click.
   if (field && mobileInputFocus?.field === field) return;
-  mobileInputFocus = field ? { field, until: performance.now() + 1200, lastFrame: performance.now(), moving: false } : null;
+  const now = performance.now();
+  mobileInputFocus = field ? { field, started: now, progress: 0, moving: false } : null;
 }
 
 function setMobileInputScrollSpace(scroller, height) {
@@ -19883,7 +19923,7 @@ function setMobileInputScrollSpace(scroller, height) {
     scroller.style.setProperty("--input-focus-space", value);
 }
 
-function syncFocusedInputVisibility(keyboardOpen, viewport, layoutHeight) {
+function syncFocusedInputVisibility(keyboardOpen, viewport, layoutHeight, keyboardCovered = 0) {
   const active = mobileScrollableField(document.activeElement);
   const dialog = active?.closest('[role="dialog"], [role="alertdialog"], dialog');
   const frame = dialog && (getComputedStyle(dialog).position === "fixed" ? dialog : dialog.parentElement);
@@ -19897,12 +19937,20 @@ function syncFocusedInputVisibility(keyboardOpen, viewport, layoutHeight) {
     layer?.setAttribute("data-keyboard-input-layer", dock ? "dock" : "dialog");
     mobileInputLayer = layer;
   }
+  if (mobileInputFocus && active !== mobileInputFocus.field) mobileInputFocus = null;
   if (mobileInputFocus) mobileInputFocus.moving = false;
   if (!active || (!keyboardOpen && !mobileInputFocus)) setMobileInputScrollSpace(null, 0);
-  if (!mobileInputFocus || active !== mobileInputFocus.field || performance.now() > mobileInputFocus.until ||
+  if (!mobileInputFocus || active !== mobileInputFocus.field ||
       Math.abs((viewport?.scale || 1) - 1) > .05) return;
+  if (hasNativeIOSKeyboardFrames() && mobileIOSKeyboardHeight <= 80 && !mobileIOSKeyboardMotion) {
+    // The full-screen center is the wrong target just before the keyboard
+    // opens. Wait for its native frame event, not a timer or a second jump.
+    mobileInputFocus.waitingForKeyboard = true;
+    return;
+  }
+  mobileInputFocus.waitingForKeyboard = false;
   const top = Math.max(0, viewport?.offsetTop || 0);
-  const bottom = Math.min(layoutHeight, top + (viewport?.height || layoutHeight));
+  const bottom = Math.min(layoutHeight - keyboardCovered, top + (viewport?.height || layoutHeight));
   const bounds = { top: top + 12, bottom: bottom - 12 };
   if (!dialog && $app.contains(active)) {
     for (const bar of $app.querySelectorAll(":scope > .topbar, :scope > .bottom-nav, :scope > .feed-search-dock, :scope > .forum-publish-nav")) {
@@ -19914,11 +19962,14 @@ function syncFocusedInputVisibility(keyboardOpen, viewport, layoutHeight) {
     }
   }
   const now = performance.now();
-  // Follow the changing viewport directly. There is no debounce or delayed
-  // "settle" jump after the keyboard appears. At 60 Hz this converges in ~220ms.
-  const elapsed = Math.max(1, Math.min(32, now - mobileInputFocus.lastFrame));
-  mobileInputFocus.lastFrame = now;
-  const fraction = matchMedia("(prefers-reduced-motion: reduce)").matches ? 1 : 1 - Math.exp(-elapsed / 40);
+  // One bounded movement, rather than an exponential tail restarted by every
+  // keyboard resize. Once its 180ms animation ends, follow geometry directly.
+  const progress = Math.max(0, Math.min(1, (now - mobileInputFocus.started) / 180));
+  const eased = 1 - Math.pow(1 - progress, 3);
+  const prior = mobileInputFocus.progress;
+  const fraction = matchMedia("(prefers-reduced-motion: reduce)").matches || prior >= 1
+    ? 1 : Math.max(0, Math.min(1, (eased - prior) / (1 - prior)));
+  mobileInputFocus.progress = eased;
   let hasInnerScroller = false;
   let parent = active.parentElement;
   while (parent && parent !== document.body && parent !== document.documentElement) {
@@ -19983,6 +20034,16 @@ function syncMobileKeyboardUI() {
   if (!editable || !mobileKeyboardBaseHeight || Math.abs(layoutWidth - mobileKeyboardBaseWidth) > 80) mobileKeyboardBaseHeight = layoutHeight;
   mobileKeyboardBaseWidth = layoutWidth;
   const composerViewport = forumComposerViewportState(layoutHeight, viewport, editable, mobileKeyboardBaseHeight);
+  const nativeFrameHeight = hasNativeIOSKeyboardFrames() ? mobileKeyboardFrameHeight() : 0;
+  if (window.Capacitor?.getPlatform?.() === "ios" && window.Capacitor?.isNativePlatform?.() &&
+      Math.abs((viewport?.scale || 1) - 1) <= .05) {
+    // resize:none keeps one layout viewport. Use the native keyboard end frame
+    // even when WebKit has not updated visualViewport yet, avoiding a second
+    // centering pass after its delayed native resize or candidate-bar change.
+    const alreadyResized = Math.max(0, mobileKeyboardBaseHeight - layoutHeight);
+    if (hasNativeIOSKeyboardFrames()) composerViewport.bottom = Math.max(0, nativeFrameHeight - alreadyResized);
+    else if (mobileIOSKeyboardHeight > 0) composerViewport.bottom = Math.max(composerViewport.bottom, mobileIOSKeyboardHeight - alreadyResized, 0);
+  }
   const nativeKeyboard = typeof window.TURTLE_ANDROID_KEYBOARD_VISIBLE === "boolean"
     ? window.TURTLE_ANDROID_KEYBOARD_VISIBLE : window.TURTLE_IOS_KEYBOARD_VISIBLE;
   if (typeof nativeKeyboard === "boolean" && Math.abs((viewport?.scale || 1) - 1) <= .05) {
@@ -19990,6 +20051,11 @@ function syncMobileKeyboardUI() {
     composerViewport.keyboardOpen = nativeKeyboard;
     if (!nativeKeyboard) composerViewport.bottom = 0;
   }
+  if (hasNativeIOSKeyboardFrames()) {
+    composerViewport.keyboardOpen = mobileIOSKeyboardHeight > 80 || composerViewport.bottom > 1;
+    window.TURTLE_IOS_KEYBOARD_VISIBLE = composerViewport.keyboardOpen;
+  }
+  if (document.documentElement.classList.contains('keyboard-open') && !composerViewport.keyboardOpen) mobileInputFocus = null;
   const keyboardBottom = composerViewport.bottom + "px";
   if (document.documentElement.style.getPropertyValue("--forum-keyboard-bottom") !== keyboardBottom)
     document.documentElement.style.setProperty("--forum-keyboard-bottom", keyboardBottom);
@@ -19997,7 +20063,8 @@ function syncMobileKeyboardUI() {
   // Focus can remain after dismissing the software keyboard or using a physical
   // keyboard. Hide tabs only while geometry/native state says it is visible.
   document.documentElement.classList.toggle("keyboard-open", composerViewport.keyboardOpen);
-  syncFocusedInputVisibility(composerViewport.keyboardOpen, viewport, layoutHeight);
+  syncFocusedInputVisibility(composerViewport.keyboardOpen, viewport, layoutHeight,
+    Math.max(composerViewport.bottom, mobileIOSKeyboardHeight > 0 ? mobileIOSKeyboardHeight - Math.max(0, mobileKeyboardBaseHeight - layoutHeight) : 0));
   window.TurtleMobileCommunity?.syncKeyboard?.();
   window.TurtleEmotePicker?.sync?.();
 }
@@ -20014,7 +20081,7 @@ function setupMobileKeyboardGuard() {
     if (!viewportFrame) viewportFrame = window.requestAnimationFrame(() => {
       viewportFrame = 0;
       syncMobileKeyboardUI();
-      if (mobileInputFocus?.moving && performance.now() <= mobileInputFocus.until) scheduleViewport();
+      if (!mobileInputPointerActive && (mobileIOSKeyboardMotion || (mobileInputFocus && !mobileInputFocus.waitingForKeyboard && (mobileInputFocus.moving || mobileInputFocus.progress < 1)))) scheduleViewport();
     });
   };
   const suspendViewport = () => {
@@ -20049,6 +20116,24 @@ function setupMobileKeyboardGuard() {
   for (const name of ['pointerup', 'mouseup', 'touchend', 'pointercancel', 'touchcancel', 'click'])
     document.addEventListener(name, releaseField, { capture: true, passive: true });
   window.addEventListener('blur', releaseField);
+  window.addEventListener('turtle-native-keyboard-frame', event => {
+    if (!hasNativeIOSKeyboardFrames()) return;
+    const detail = event.detail || {}, height = Number(detail.height), duration = Number(detail.duration) * 1000;
+    if (!Number.isFinite(height) || height < 0 || height > Math.max(innerHeight, mobileKeyboardBaseHeight)) return;
+    const from = mobileKeyboardFrameHeight();
+    const previousHeight = mobileIOSKeyboardHeight;
+    mobileIOSKeyboardHeight = height;
+    const delay = Math.max(0, Date.now() - Number(detail.startedAt || Date.now()));
+    const animate = Number.isFinite(duration) && duration > 0 && delay < duration && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+    mobileIOSKeyboardMotion = animate ? { from, to: height, started: performance.now() - delay, duration, curve: Number(detail.curve) } : null;
+    if (height <= 80) mobileInputFocus = null;
+    else if (previousHeight !== height && mobileInputFocus) {
+      mobileInputFocus.started = performance.now() - delay; mobileInputFocus.progress = 0;
+      mobileInputFocus.waitingForKeyboard = false;
+    }
+    window.TURTLE_IOS_KEYBOARD_VISIBLE = height > 80 || from > 1;
+    scheduleViewport();
+  });
   document.addEventListener("focusin", focusField, true);
   document.addEventListener("click", event => {
     const field = mobileEditableField(document.activeElement);
@@ -20062,12 +20147,19 @@ function setupMobileKeyboardGuard() {
   if (window.Capacitor?.getPlatform?.() === "ios" && window.Capacitor?.isNativePlatform?.() &&
       window.Capacitor?.isPluginAvailable?.("Keyboard")) {
     // Keep the keyboard state through its closing animation; focus can outlive it.
-    for (const name of ["keyboardWillShow", "keyboardDidShow", "keyboardDidHide"]) {
+    for (const name of ["keyboardWillShow", "keyboardDidShow", "keyboardWillHide", "keyboardDidHide"]) {
       window.addEventListener(name, event => {
+        if (hasNativeIOSKeyboardFrames()) { scheduleViewport(); return; }
         // An attached hardware keyboard can emit a show event with zero height.
         const height = Number(event.keyboardHeight ?? event.detail?.keyboardHeight);
-        window.TURTLE_IOS_KEYBOARD_VISIBLE = name !== "keyboardDidHide" && (!Number.isFinite(height) || height > 80);
-        if (name === "keyboardDidHide") mobileInputFocus = null;
+        if (name === "keyboardWillShow" || name === "keyboardDidShow") {
+          window.TURTLE_IOS_KEYBOARD_VISIBLE = !Number.isFinite(height) || height > 80;
+          mobileIOSKeyboardHeight = Number.isFinite(height) ? Math.max(0, height) : 0;
+        } else {
+          mobileIOSKeyboardHeight = 0;
+          mobileInputFocus = null;
+          if (name === "keyboardDidHide") window.TURTLE_IOS_KEYBOARD_VISIBLE = false;
+        }
         scheduleViewport();
       });
     }

@@ -41,6 +41,19 @@ const origin = 'https://focus-motion.test';
           const top = Math.max(12, $app.querySelector('.topbar').getBoundingClientRect().bottom + 12);
           return (top + height - 12) / 2;
         };
+        const settleTimings = [];
+        const focusEvents = [];
+        for (const name of ['focusin', 'focusout']) document.addEventListener(name, event => focusEvents.push({ type: name, target: event.target.name || event.target.id, active: document.activeElement?.name || document.activeElement?.id, at: performance.now() }), true);
+        const waitCentered = async (field, target) => {
+          const start = performance.now();
+          for (;;) {
+            await frame();
+            if (Math.abs(center(field) - target()) < 2 && !mobileInputFocus?.moving) {
+              settleTimings.push(performance.now() - start); return;
+            }
+            if (performance.now() - start > 400) throw Error('focus did not center within its bounded animation: ' + JSON.stringify({ phase: settleTimings.length, events: focusEvents, field: field.name || field.id, actual: center(field), target: target(), pointer: mobileInputPointerActive, classes: html.className, covered: html.style.getPropertyValue('--forum-keyboard-bottom'), height: innerHeight, viewport: viewport.height, active: document.activeElement?.name || document.activeElement?.id, focus: mobileInputFocus && { field: mobileInputFocus.field.name || mobileInputFocus.field.id, progress: mobileInputFocus.progress, moving: mobileInputFocus.moving, age: performance.now() - mobileInputFocus.started, remaining: mobileInputFocus.until - performance.now() }, main: $app.querySelector('main')?.getBoundingClientRect().toJSON() }));
+          }
+        };
         // Actual purchase form from the reported recording, with normal motion.
         setState({ page: 'ledger', ledgerDraftType: 'purchase', ledgerDraftForm: {} }, { skipSave: true });
         html.classList.add('ios-tab-scroll');
@@ -59,14 +72,14 @@ const origin = 'https://focus-motion.test';
           keyboard(height); await frames(2);
           trace.push({ height, position: main.scrollTop });
         }
-        await frames(18);
+        await waitCentered(input, () => visibleCenter(450));
         const settled = { center: center(input), target: visibleCenter(450), scroll: main.scrollTop, headerTop: $app.querySelector('.topbar').getBoundingClientRect().top };
         // Switch while another move is in flight: only the latest field wins.
         const note = document.querySelector('#ledgerForm textarea[name="note"]');
-        note.focus({ preventScroll: true }); await frame(); input.focus({ preventScroll: true }); await frames(20);
+        note.focus({ preventScroll: true }); await frame(); input.focus({ preventScroll: true }); await waitCentered(input, () => visibleCenter(450));
         const switched = { center: center(input), target: visibleCenter(450), active: document.activeElement === input };
         // The last field also has enough trailing scroll range to center.
-        note.focus({ preventScroll: true }); await frames(20);
+        note.focus({ preventScroll: true }); await waitCentered(note, () => visibleCenter(450));
         const last = { center: center(note), target: visibleCenter(450) };
         // A deliberate drag cancels any remaining automatic movement.
         input.focus({ preventScroll: true }); await frames(2);
@@ -82,7 +95,11 @@ const origin = 'https://focus-motion.test';
         $app.innerHTML = '<main style="min-height:1600px"></main><div class="content-report-overlay"><section class="content-report-dialog" role="dialog"><div style="height:650px"></div><input id="dialog-last"></section></div>';
         document.body.classList.add('content-report-open');
         const pageBefore = document.scrollingElement.scrollTop;
-        const field = document.querySelector('#dialog-last'); field.focus({ preventScroll: true }); keyboard(450); await frames(24);
+        const field = document.querySelector('#dialog-last'); field.focus({ preventScroll: true }); keyboard(450);
+        await waitCentered(field, () => {
+          const rect = field.closest('[role="dialog"]').getBoundingClientRect();
+          return (Math.max(12, rect.top + 8) + Math.min(438, rect.bottom - 8)) / 2;
+        });
         const rect = document.querySelector('.content-report-dialog').getBoundingClientRect();
         const dialog = { center: center(field), top: Math.max(12, rect.top + 8), bottom: Math.min(438, rect.bottom - 8), pageBefore, pageAfter: document.scrollingElement.scrollTop };
         // WebKit exposes integral scrollTop values. A tiny first-frame step can
@@ -95,7 +112,7 @@ const origin = 'https://focus-motion.test';
         const beforeTinyStep = scroller.scrollTop;
         scrollFocusedInput(field, scroller, dialog.top, dialog.bottom, .001);
         const tinyStep = { before: beforeTinyStep, after: scroller.scrollTop, moving: mobileInputFocus.moving, error: center(field) - target };
-        viewport.dispatchEvent(new Event('resize')); await frames(24);
+        viewport.dispatchEvent(new Event('resize')); await waitCentered(field, () => target);
         const recovered = { center: center(field), target, pageAfter: document.scrollingElement.scrollTop };
         // Pressing a control takes priority over the previous field's motion.
         // Keep the padding too: removing it between down and up can clamp the
@@ -112,7 +129,7 @@ const origin = 'https://focus-motion.test';
         control.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1 }));
         control.click(); await frames(3);
         pressed.checked = control.checked;
-        return { first, trace, settled, switched, last, manual, cleared, dialog, tinyStep, recovered, pressed };
+        return { first, trace, settleTimings, settled, switched, last, manual, cleared, dialog, tinyStep, recovered, pressed };
       });
       results.push({ width, ...result });
       assert.ok(result.first.moved > 1, JSON.stringify(result));
@@ -131,11 +148,12 @@ const origin = 'https://focus-motion.test';
       assert.equal(result.pressed.stopped, true, 'press must immediately cancel the previous field motion');
       assert.equal(result.pressed.top, result.pressed.before, 'pressed control must not move before release');
       assert.equal(result.pressed.checked, true);
+      if (process.env.REQUIRE_INPUT_TIMING === '1') assert.ok(result.settleTimings.every(ms => ms <= 400), 'focus motion exceeded 400ms: ' + JSON.stringify(result.settleTimings));
       assert.deepEqual(errors, []);
       await page.close();
       activePage = null;
     }
-    recordResult(root, 'input-focus-motion.json', { status: 'passed', results });
+    recordResult(root, 'input-focus-motion.json', { status: 'passed', timingRequired: process.env.REQUIRE_INPUT_TIMING === '1', results });
     console.log(`PASS ${engine}: movement in first two frames, keyboard animation tracking, centered purchase fields and last field, rapid switching, gesture cancellation, fixed headers and dialog isolation at 280/390/720px`);
   } catch (error) {
     recordResult(root, 'input-focus-motion.json', { status: 'failed', results, error: { message: error.message, stack: error.stack } });

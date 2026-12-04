@@ -77,6 +77,14 @@
       }
     }
     if (form) {
+      if (typeof hasNativeIOSKeyboardFrames === 'function' && hasNativeIOSKeyboardFrames()) {
+        cancelAnimationFrame(replyKeyboardFrame); replyKeyboardFrame = 0;
+        replyKeyboardInset = Math.max(0, parseFloat(document.documentElement.style.getPropertyValue('--forum-keyboard-bottom')) || 0);
+        replyKeyboardTarget = mobileIOSKeyboardHeight;
+        replyViewportHeight = Math.max(window.innerHeight, mobileKeyboardBaseHeight);
+        if (replyKeyboardTarget > 0) replyKeyboardFullHeight = replyKeyboardTarget;
+        replyKeyboardClosing = replyKeyboardTarget === 0 && replyKeyboardInset > 0;
+      }
       if (iosKeyboard()) placeReplyDock(form);
       document.documentElement.style.setProperty('--forum-composer-height', Math.ceil(form.getBoundingClientRect().height) + 'px');
     }
@@ -93,6 +101,7 @@
   for (const name of ['keyboardWillShow', 'keyboardDidShow', 'keyboardWillHide', 'keyboardDidHide']) {
     window.addEventListener(name, event => {
       if (!detailActive() || !iosKeyboard()) return;
+      if (typeof hasNativeIOSKeyboardFrames === 'function' && hasNativeIOSKeyboardFrames()) return;
       const height = Number(event.keyboardHeight ?? event.detail?.keyboardHeight);
       const showing = name === 'keyboardWillShow' || name === 'keyboardDidShow';
       if (showing && Math.abs((window.visualViewport?.scale || 1) - 1) > .05) return;

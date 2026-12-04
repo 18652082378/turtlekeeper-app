@@ -18251,6 +18251,7 @@ html[data-theme-color="dark"] .turtle-row-drag-preview {
 
 /* Admin-only operations centre. */
 .operations-tabs { margin-bottom: 14px; }
+.operations-admin-actions { margin-bottom: 14px; }
 
 .operations-month-picker,
 .operations-date-picker {
@@ -19955,6 +19956,7 @@ html.ios-tab-scroll #app > main {
   padding-bottom: 24px !important;
 }
 html.ios-tab-scroll #app > main.market-page { padding-bottom: 72px !important; }
+html.ios-tab-scroll.ios-page-scroll #app > main { bottom: 0; }
 html.ios-tab-scroll #app > main.feed-search-content {
   top: calc(var(--fixed-topbar-height) + 75px);
   padding-top: 16px !important;
