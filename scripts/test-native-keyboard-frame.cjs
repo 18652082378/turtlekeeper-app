@@ -11,6 +11,7 @@ const drainStart = source.indexOf('    private func drainKeyboardFrames()');
 const drainEnd = source.indexOf('\n    private func installRecognizer()', drainStart);
 assert(drainStart >= 0 && drainEnd > drainStart, 'Native keyboard bridge queue missing');
 const harness = `import Foundation
+import CoreGraphics
 final class FakeWebView {
     var scripts: [String] = []
     var completions: [(Any?, Error?) -> Void] = []
