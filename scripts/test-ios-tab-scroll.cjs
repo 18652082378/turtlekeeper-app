@@ -133,15 +133,21 @@ const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css
         scrollPageTo(0, 340);
         const before = pageScrollY();
         setState({ page: 'about' }, { skipSave: true, pageMotion: 'none' });
-        const secondaryUsesWindow = !iosTabScroller();
+        const secondary = iosTabScroller();
+        const secondaryUsesInner = Boolean(secondary);
+        const secondaryRootRange = document.scrollingElement.scrollHeight - document.scrollingElement.clientHeight;
+        const secondaryBottom = secondary?.getBoundingClientRect().bottom;
+        const secondaryLimit = document.querySelector('#app > .bottom-nav')?.getBoundingClientRect().top ?? innerHeight;
         const snapshot = edgeBackSnapshots[edgeBackSnapshots.length - 1];
         const preview = showEdgeBackPreview(snapshot);
         const previewBars = ['.topbar', '.bottom-nav'].map(s => preview.querySelector(s).getBoundingClientRect());
         const previewPinned = Math.abs(previewBars[0].top) < 1 && Math.abs(previewBars[1].bottom - innerHeight) < 1;
         navigateBack();
-        return { before, after: pageScrollY(), secondaryUsesWindow, previewPinned, restored: Boolean(iosTabScroller()) };
+        return { before, after: pageScrollY(), secondaryUsesInner, secondaryRootRange,
+          secondaryFitsChrome: Math.abs(secondaryBottom - secondaryLimit) < 1, previewPinned, restored: Boolean(iosTabScroller()) };
       });
-      assert.deepEqual(preserved, { before: 340, after: 340, secondaryUsesWindow: true, previewPinned: true, restored: true });
+      assert.deepEqual(preserved, { before: 340, after: 340, secondaryUsesInner: true, secondaryRootRange: 0,
+        secondaryFitsChrome: true, previewPinned: true, restored: true });
       checks.push({ platform, scrollRestoredOnBack: true });
       assert.deepEqual(errors, [], platform + ': page errors');
       await context.close();

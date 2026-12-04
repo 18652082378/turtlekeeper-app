@@ -16,8 +16,11 @@ const origin = 'https://native-input.test';
       await context.addInitScript(platform => {
         window.keyboardCalls = [];
         const Keyboard = { setScroll: async options => keyboardCalls.push(options), addListener: async () => ({ remove() {} }) };
+        const App = { addListener: async () => ({ remove() {} }), exitApp: async () => {} };
+        const TurtleAndroidWindow = { addListener: async () => ({ remove() {} }), setTheme: async () => {} };
         window.Capacitor = { getPlatform: () => platform, isNativePlatform: () => true,
-          isPluginAvailable: name => name === 'Keyboard' || (platform === 'ios' && name === 'TurtleEdgeBack'), Plugins: { Keyboard }, registerPlugin: name => name === 'Keyboard' ? Keyboard : {} };
+          isPluginAvailable: name => name === 'Keyboard' || name === 'App' || (platform === 'ios' && name === 'TurtleEdgeBack'),
+          Plugins: { Keyboard, App, TurtleAndroidWindow }, registerPlugin: name => ({ Keyboard, App, TurtleAndroidWindow }[name] || {}) };
       }, platform);
       page = await context.newPage();
       const errors = [];

@@ -19908,7 +19908,9 @@ function trackMobileInput(element) {
   // same motion clock rather than restarting the alignment on that click.
   if (field && mobileInputFocus?.field === field) return;
   const now = performance.now();
-  mobileInputFocus = field ? { field, started: now, progress: 0, moving: false } : null;
+  const keyboardSeen = mobileIOSKeyboardHeight > 80 ||
+    forumComposerViewportState(window.innerHeight || document.documentElement.clientHeight, window.visualViewport, true, mobileKeyboardBaseHeight).keyboardOpen;
+  mobileInputFocus = field ? { field, started: now, progress: 0, moving: false, keyboardSeen } : null;
 }
 
 function setMobileInputScrollSpace(scroller, height) {
