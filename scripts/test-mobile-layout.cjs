@@ -39,7 +39,7 @@ const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css
 (async () => {
   fs.mkdirSync(output, { recursive: true });
   for (const file of fs.readdirSync(output)) if (/^failure-[\w-]+\.png$/.test(file)) fs.unlinkSync(path.join(output, file));
-  let browser;
+  let browser, activePage, activeCase;
   const checks = [], failures = [], errors = [], interactions = [];
   try {
     browser = await launchBrowser();
@@ -76,6 +76,7 @@ const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css
       window.Capacitor = { isNativePlatform: () => true, getPlatform: () => platform, Plugins: plugins, registerPlugin: n => plugins[n] || {} };
     }, { platform, nativeBuild });
     const page = await context.newPage();
+    activePage = page;
     page.on('pageerror', e => errors.push(e.message));
     await page.goto('https://mobile.test/?skipIntro=1');
     await page.waitForFunction(() => typeof state !== 'undefined' && typeof render === 'function');
@@ -86,6 +87,7 @@ const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css
     for (const dataset of datasets) for (const theme of ['teal', 'dark']) for (const [width, height] of dataset.sizes) {
       await page.setViewportSize({ width, height });
       for (const test of cases) {
+        activeCase = { dataset: dataset.name, theme, width, height, route: test.name };
         const errorStart = errors.length;
         await page.evaluate(({ seed, theme, test }) => {
           state = { ...initialState, ...emptyAccountData(), ...seed, themeColor: theme, cloudToken: 'synthetic-mobile-ui-only',
@@ -176,6 +178,16 @@ const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css
     assert.deepEqual(errors, [], 'No JavaScript errors');
   } catch (error) {
     errors.push(error.message);
+    if (activePage) {
+      const state = await activePage.evaluate(() => ({
+        page: window.state?.page ?? (typeof state !== 'undefined' ? state.page : null),
+        phone: typeof state !== 'undefined' ? state.loggedInPhone : null,
+        text: document.querySelector('#app')?.innerText,
+        team: document.querySelector('.team-space')?.outerHTML
+      })).catch(e => ({ error: e.message }));
+      fs.writeFileSync(path.join(output, 'failure-state.json'), JSON.stringify({ activeCase, state, errors }, null, 2));
+      await activePage.screenshot({ path: path.join(output, 'failure-current.png') }).catch(() => {});
+    }
     throw error;
   } finally {
     const controlGroupsChecked = checks.reduce((total, check) => total + (check.groups?.length || 0), 0);

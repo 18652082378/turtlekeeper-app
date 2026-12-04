@@ -107,6 +107,7 @@ workflows:
       - output/input-focus-motion*.json
       - output/input-focus-motion*-failure.png
       - output/mediation-ui-*/**/*
+      - output/team-refresh-*/**/*
       - output/api-workflow-qa/results.json
       - /Users/builder/Library/Developer/Xcode/DerivedData/**/Build/**/*.dSYM
     publishing:

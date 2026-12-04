@@ -39,8 +39,10 @@
   }
   async function refresh() {
     const version = ++refreshVersion, generation = sessionGeneration;
+    const requestedSession = session;
     const requested = { month, range: { ...reportRange }, species };
-    const current = () => version === refreshVersion && generation === sessionGeneration;
+    const sameRequest = () => version === refreshVersion && generation === sessionGeneration;
+    const current = () => sameRequest() && requestedSession === `${auth().phone}:${auth().token}`;
     loading = true; error = ''; repaint();
     try {
       const result = await api('list');
@@ -67,7 +69,16 @@
         if (accessDenied) { team = null; dialog = ''; formDraft = null; formImageDraft = null; cardImage = ''; }
       }
     }
-    finally { if (current()) { loading = false; loaded = true; repaint(); } }
+    finally {
+      if (sameRequest()) {
+        loading = false;
+        // Account switches outside this page do not call render/reset here.
+        // A rejected old read must not cache its error as a completed load:
+        // returning to that account needs a fresh read, without manual retry.
+        loaded = current();
+        repaint();
+      }
+    }
   }
   async function mutate(action, extra = {}) {
     if (busy) return;
