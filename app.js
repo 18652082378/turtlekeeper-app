@@ -20055,7 +20055,11 @@ function syncMobileKeyboardUI() {
     composerViewport.keyboardOpen = mobileIOSKeyboardHeight > 80 || composerViewport.bottom > 1;
     window.TURTLE_IOS_KEYBOARD_VISIBLE = composerViewport.keyboardOpen;
   }
-  if (document.documentElement.classList.contains('keyboard-open') && !composerViewport.keyboardOpen) mobileInputFocus = null;
+  // A newly focused field can precede the viewport's pending hide notification.
+  // Only cancel a motion that has actually observed this keyboard opening;
+  // otherwise closing the previous editor would discard the next editor's focus.
+  if (document.documentElement.classList.contains('keyboard-open') && !composerViewport.keyboardOpen && mobileInputFocus?.keyboardSeen) mobileInputFocus = null;
+  if (composerViewport.keyboardOpen && mobileInputFocus) mobileInputFocus.keyboardSeen = true;
   const keyboardBottom = composerViewport.bottom + "px";
   if (document.documentElement.style.getPropertyValue("--forum-keyboard-bottom") !== keyboardBottom)
     document.documentElement.style.setProperty("--forum-keyboard-bottom", keyboardBottom);
