@@ -44,6 +44,19 @@ const origin = 'https://native-input.test';
         inner: Boolean(iosTabScroller()), calls: keyboardCalls,
         header: document.querySelector('.topbar').getBoundingClientRect().top
       }));
+      const redundantStorageReads = await page.evaluate(() => {
+        window.TurtleEmotePicker.sync();
+        const read = Storage.prototype.getItem;
+        let count = 0;
+        Storage.prototype.getItem = function(key) {
+          if (String(key).startsWith('turtle-emotes-recent-v1:')) count++;
+          return read.call(this, key);
+        };
+        try { for (let i = 0; i < 60; i++) window.TurtleEmotePicker.sync(); }
+        finally { Storage.prototype.getItem = read; }
+        return count;
+      });
+      assert.equal(redundantStorageReads, 0, 'keyboard animation must not reload emote storage on every frame outside a composer');
       if (platform === 'ios') {
         assert.equal(layout.rootRange, 0, 'native archive form must not share WebKit root scrolling with the keyboard');
         assert.equal(layout.inner, true);
@@ -57,16 +70,28 @@ const origin = 'https://native-input.test';
         const frames = async count => { for (let i = 0; i < count; i++) await frame(); };
         const sample = () => ({ root: window.scrollY, header: document.querySelector('.topbar').getBoundingClientRect().top,
           scroll: main.scrollTop, field: document.activeElement?.getBoundingClientRect().top });
-        const keyboard = height => {
-          for (const [name, value] of Object.entries({ height, offsetTop: 0, scale: 1 })) Object.defineProperty(viewport, name, { configurable: true, get: () => value });
+        const keyboard = (height, offsetTop = 0) => {
+          for (const [name, value] of Object.entries({ height, offsetTop, scale: 1 })) Object.defineProperty(viewport, name, { configurable: true, get: () => value });
           viewport.dispatchEvent(new Event('resize'));
         };
         const weight = document.querySelector('#turtleForm [name="weight"]');
         const length = document.querySelector('#turtleForm [name="carapaceLength"]');
         const settled = async field => {
           const start = performance.now();
+          const initialScroll = main.scrollTop;
+          const initialKeyboard = parseFloat(document.documentElement.style.getPropertyValue('--forum-keyboard-bottom')) / 394 || 0;
+          const initialBox = field.getBoundingClientRect();
+          const targetCenter = (document.querySelector('.topbar').getBoundingClientRect().bottom + 12 + 438) / 2;
+          const finalScroll = initialScroll + (initialBox.top + initialBox.bottom) / 2 - targetCenter;
           for (;;) {
             await frame();
+            if (platform === 'ios' && mobileIOSKeyboardMotion && Math.abs(finalScroll - initialScroll) > 20) {
+              const keyboardProgress = parseFloat(document.documentElement.style.getPropertyValue('--forum-keyboard-bottom')) / 394;
+              const fieldProgress = (main.scrollTop - initialScroll) / (finalScroll - initialScroll);
+              const remainingKeyboard = (keyboardProgress - initialKeyboard) / Math.max(.0001, 1 - initialKeyboard);
+              if (remainingKeyboard > .15 && remainingKeyboard < .85 && Math.abs(fieldProgress - remainingKeyboard) > .18)
+                throw Error('field animation must follow the native keyboard clock, not finish early on an independent duration');
+            }
             const box = field.getBoundingClientRect();
             const target = (document.querySelector('.topbar').getBoundingClientRect().bottom + 12 + 438) / 2;
             if (Math.abs((box.top + box.bottom) / 2 - target) < 2 && !mobileIOSKeyboardMotion && !mobileInputFocus?.moving) return performance.now() - start;
@@ -80,12 +105,33 @@ const origin = 'https://native-input.test';
         window.dispatchEvent(new CustomEvent('keyboardWillShow', { detail: { keyboardHeight: 394 } }));
         window.dispatchEvent(new CustomEvent('turtle-native-keyboard-frame', { detail: { height: 394, duration: .25, curve: 0, startedAt: Date.now() } }));
         if (platform === 'ios') await settled(weight); else await frames(20);
+        if (platform === 'ios') {
+          weight.blur();
+          window.dispatchEvent(new CustomEvent('turtle-native-keyboard-frame', { detail: { height: 0, duration: 0, startedAt: Date.now() } }));
+          await frames(2);
+          weight.focus({ preventScroll: true });
+          window.dispatchEvent(new CustomEvent('turtle-native-keyboard-frame', { detail: { height: 394, duration: .25, curve: 0, startedAt: Date.now() } }));
+          await frames(2);
+          length.focus({ preventScroll: true });
+          await settled(length);
+          weight.focus({ preventScroll: true });
+          await settled(weight);
+        }
         const nativeOnlyField = weight.getBoundingClientRect();
         const nativeOnlyError = Math.abs((nativeOnlyField.top + nativeOnlyField.bottom) / 2 - (document.querySelector('.topbar').getBoundingClientRect().bottom + 12 + 438) / 2);
         if (platform === 'ios' && nativeOnlyError >= 4) throw Error('native keyboard geometry must work before visualViewport updates: ' + nativeOnlyError);
         const motion = [];
         for (const height of [790, 700, 600, 510, 450]) { keyboard(height); await frames(2); motion.push(sample()); }
         await frames(20);
+        if (platform === 'ios') {
+          const stable = sample().field;
+          // WKWebView may report a stale or panned visual viewport after the
+          // native keyboard frame has already settled. It must not recenter us.
+          for (const [height, pan] of [[280, 0], [330, 80], [450, 30], [450, 0]]) {
+            keyboard(height, pan); await frames(2);
+            if (Math.abs(sample().field - stable) > 4) throw Error('WebKit viewport drift moved an input despite a stable native keyboard frame');
+          }
+        }
         const beforeSwitch = sample();
         const switches = [];
         for (let i = 0; i < 6; i++) {

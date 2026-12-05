@@ -120,7 +120,7 @@
     const nextForm = state.page === 'communityPostDetail' ? $app.querySelector(':scope > .forum-reply-composer')
       : state.page === 'communityChat' ? document.getElementById('communityChatForm') : null;
     const nextInput = nextForm?.querySelector('input[name="content"]'), nextRoute=scope();
-    if (route !== nextRoute || !nextInput) {
+    if (route !== nextRoute || (input && !nextInput)) {
       open=false; category='all'; position={start:nextInput?.value.length||0,end:nextInput?.value.length||0}; composing=false;
       route=nextRoute; loadRecent();
     }

@@ -19870,8 +19870,14 @@ function hasNativeIOSKeyboardFrames() {
 function mobileKeyboardFrameHeight(now = performance.now()) {
   const motion = mobileIOSKeyboardMotion;
   if (!motion) return mobileIOSKeyboardHeight;
+  const eased = mobileKeyboardAnimationProgress(motion, now);
+  if (eased >= 1) { mobileIOSKeyboardMotion = null; return mobileIOSKeyboardHeight; }
+  return motion.from + (motion.to - motion.from) * eased;
+}
+
+function mobileKeyboardAnimationProgress(motion, now = performance.now()) {
   const progress = Math.max(0, Math.min(1, (now - motion.started) / motion.duration));
-  if (progress >= 1) { mobileIOSKeyboardMotion = null; return mobileIOSKeyboardHeight; }
+  if (progress >= 1) return 1;
   const points = { 0: [.42, 0, .58, 1], 1: [.42, 0, 1, 1], 2: [0, 0, .58, 1] }[motion.curve];
   let eased = progress;
   if (motion.curve !== 3) {
@@ -19884,7 +19890,7 @@ function mobileKeyboardFrameHeight(now = performance.now()) {
     }
     eased = bezier((low + high) / 2, y1, y2);
   }
-  return motion.from + (motion.to - motion.from) * eased;
+  return eased;
 }
 
 function mobileEditableField(element) {
@@ -19910,7 +19916,9 @@ function trackMobileInput(element) {
   const now = performance.now();
   const keyboardSeen = mobileIOSKeyboardHeight > 80 ||
     forumComposerViewportState(window.innerHeight || document.documentElement.clientHeight, window.visualViewport, true, mobileKeyboardBaseHeight).keyboardOpen;
-  mobileInputFocus = field ? { field, started: now, progress: 0, moving: false, keyboardSeen } : null;
+  const nativeAnimation = mobileIOSKeyboardMotion ? { ...mobileIOSKeyboardMotion,
+    initialProgress: mobileKeyboardAnimationProgress(mobileIOSKeyboardMotion, now) } : null;
+  mobileInputFocus = field ? { field, started: now, progress: 0, moving: false, keyboardSeen, nativeAnimation } : null;
 }
 
 function setMobileInputScrollSpace(scroller, height) {
@@ -19951,8 +19959,13 @@ function syncFocusedInputVisibility(keyboardOpen, viewport, layoutHeight, keyboa
     return;
   }
   mobileInputFocus.waitingForKeyboard = false;
-  const top = Math.max(0, viewport?.offsetTop || 0);
-  const bottom = Math.min(layoutHeight - keyboardCovered, top + (viewport?.height || layoutHeight));
+  // resize:none keeps native keyboard frames in the stationary WebView's
+  // coordinates. WebKit's delayed/panned visualViewport is a different clock;
+  // mixing it back in retargets an already settled field and causes a second jump.
+  const nativeCoordinates = hasNativeIOSKeyboardFrames();
+  const top = nativeCoordinates ? 0 : Math.max(0, viewport?.offsetTop || 0);
+  const bottom = nativeCoordinates ? layoutHeight - keyboardCovered
+    : Math.min(layoutHeight - keyboardCovered, top + (viewport?.height || layoutHeight));
   const bounds = { top: top + 12, bottom: bottom - 12 };
   if (!dialog && $app.contains(active)) {
     for (const bar of $app.querySelectorAll(":scope > .topbar, :scope > .bottom-nav, :scope > .feed-search-dock, :scope > .forum-publish-nav")) {
@@ -19964,10 +19977,13 @@ function syncFocusedInputVisibility(keyboardOpen, viewport, layoutHeight, keyboa
     }
   }
   const now = performance.now();
-  // One bounded movement, rather than an exponential tail restarted by every
-  // keyboard resize. Once its 180ms animation ends, follow geometry directly.
+  // Opening/changing the native keyboard shares its actual animation clock.
+  // Stable-keyboard field switches keep their own short, bounded movement.
   const progress = Math.max(0, Math.min(1, (now - mobileInputFocus.started) / 180));
-  const eased = 1 - Math.pow(1 - progress, 3);
+  const nativeStart = mobileInputFocus.nativeAnimation?.initialProgress || 0;
+  const eased = mobileInputFocus.nativeAnimation
+    ? Math.max(0, Math.min(1, (mobileKeyboardAnimationProgress(mobileInputFocus.nativeAnimation, now) - nativeStart) / Math.max(.0001, 1 - nativeStart)))
+    : 1 - Math.pow(1 - progress, 3);
   const prior = mobileInputFocus.progress;
   const fraction = matchMedia("(prefers-reduced-motion: reduce)").matches || prior >= 1
     ? 1 : Math.max(0, Math.min(1, (eased - prior) / (1 - prior)));
@@ -20135,6 +20151,7 @@ function setupMobileKeyboardGuard() {
     if (height <= 80) mobileInputFocus = null;
     else if (previousHeight !== height && mobileInputFocus) {
       mobileInputFocus.started = performance.now() - delay; mobileInputFocus.progress = 0;
+      mobileInputFocus.nativeAnimation = mobileIOSKeyboardMotion ? { ...mobileIOSKeyboardMotion } : null;
       mobileInputFocus.waitingForKeyboard = false;
     }
     window.TURTLE_IOS_KEYBOARD_VISIBLE = height > 80 || from > 1;
