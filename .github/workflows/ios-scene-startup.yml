@@ -97,11 +97,13 @@ jobs:
           alive=any(re.match(r'^\s*[1-9]\d*\s',s) and 'com.turtlekeeper.app' in s for s in lines)
           reports='\n'.join(p.read_text(errors='replace') for p in root.glob('*.ips'))
           scene_assert=bool(re.search(r'EvaluateRuntimeIssue\w*ForNoSceneLifecycleAdoption',reports+(root/'system.log').read_text(errors='replace')))
-          result={'variant':os.environ['VARIANT'],'aliveAfter15Seconds':alive,'sceneLifecycleAssertion':scene_assert,'nativeDevice':False}
+          result={'variant':os.environ['VARIANT'],'osMajor':os.environ['SCENE_OS_MAJOR'],'aliveAfter15Seconds':alive,'sceneLifecycleAssertion':scene_assert,'nativeDevice':False,'crashFiles':[p.name for p in root.glob('*.ips')],'launch':(root/'launch.txt').read_text(errors='replace')[-1500:],'runningMatches':[s for s in lines if 'com.turtlekeeper.app' in s]}
           (root/'result.json').write_text(json.dumps(result,indent=2))
-          print(json.dumps(result))
+          print('::notice title=Native startup evidence::'+json.dumps(result))
           if os.environ['VARIANT']=='baseline':
-              assert not alive and scene_assert, 'Must reproduce the specific native lifecycle assertion before attributing this incident to it'
+              if alive or not scene_assert:
+                  print('::error title=Baseline did not reproduce::'+json.dumps(result))
+                  raise AssertionError('Must reproduce the specific native lifecycle assertion before attributing this incident to it')
           else:
               assert alive, 'Candidate must remain running on the iOS 27 simulator'
           PY

@@ -17,6 +17,7 @@ source = group.new_file("#{name}.swift")
 target.source_build_phase.add_file_reference(source)
 target.build_configurations.each do |config|
   config.build_settings.merge!({
+    'PRODUCT_NAME' => name,
     'PRODUCT_BUNDLE_IDENTIFIER' => 'com.turtlekeeper.sceneuitests',
     'GENERATE_INFOPLIST_FILE' => 'YES', 'SWIFT_VERSION' => '5.0',
     'TEST_TARGET_NAME' => 'App', 'CODE_SIGNING_ALLOWED' => 'NO',
