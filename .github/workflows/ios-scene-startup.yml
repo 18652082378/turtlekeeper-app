@@ -110,8 +110,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ruby scripts/prepare-scene-ui-test.rb
-          xcodebuild test -project ios/App/App.xcodeproj -scheme SceneStartupUITests -configuration Debug -sdk iphonesimulator -destination "id=$SCENE_DEVICE" -derivedDataPath build/scene-qa -resultBundlePath scene-results/native-ui.xcresult CODE_SIGNING_ALLOWED=NO > scene-results/native-ui.log 2>&1 || { tail -n 100 scene-results/native-ui.log; exit 1; }
+          ruby scripts/prepare-scene-ui-test.rb > scene-results/prepare-ui.log 2>&1 || { node scripts/report-native-test-error.cjs scene-results/prepare-ui.log; exit 1; }
+          xcodebuild test -project ios/App/App.xcodeproj -scheme SceneStartupUITests -configuration Debug -sdk iphonesimulator -destination "id=$SCENE_DEVICE" -derivedDataPath build/scene-qa -resultBundlePath scene-results/native-ui.xcresult CODE_SIGNING_ALLOWED=NO > scene-results/native-ui.log 2>&1 || { node scripts/report-native-test-error.cjs scene-results/native-ui.log; exit 1; }
       - uses: actions/upload-artifact@v4
         if: always()
         with:

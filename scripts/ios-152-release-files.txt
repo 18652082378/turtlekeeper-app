@@ -992,6 +992,7 @@ scripts/publish-team-ios-110.ps1
 scripts/reconcile-server-137.cjs
 scripts/replace-fallback-species-images.js
 scripts/replace-fallback-with-inaturalist.js
+scripts/report-native-test-error.cjs
 scripts/reset-production-data.js
 scripts/restore-server-backup.js
 scripts/run-100-audit.js
