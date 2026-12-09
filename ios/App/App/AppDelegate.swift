@@ -63,3 +63,39 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     }
 
 }
+
+// The scene storyboard creates the existing CAPBridgeViewController and window.
+// Keep this in an already compiled source file so cap sync cannot omit it.
+class SceneDelegate: UIResponder, UIWindowSceneDelegate {
+    var window: UIWindow?
+
+    func scene(_ scene: UIScene, willConnectTo session: UISceneSession,
+               options connectionOptions: UIScene.ConnectionOptions) {
+        guard scene is UIWindowScene else { return }
+        // Capacitor Keyboard still queries the application delegate's window.
+        (UIApplication.shared.delegate as? AppDelegate)?.window = window
+        // Route cold-start links through the same proxy as warm-start links.
+        // The proxy retains lastURL until the JS app reads its launch URL.
+        self.scene(scene, openURLContexts: connectionOptions.urlContexts)
+        for activity in connectionOptions.userActivities {
+            self.scene(scene, continue: activity)
+        }
+    }
+
+    func sceneDidBecomeActive(_ scene: UIScene) {
+        UIApplication.shared.applicationIconBadgeNumber = 0
+    }
+
+    func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
+        for context in URLContexts {
+            var options: [UIApplication.OpenURLOptionsKey: Any] = [.openInPlace: context.options.openInPlace]
+            if let source = context.options.sourceApplication { options[.sourceApplication] = source }
+            _ = ApplicationDelegateProxy.shared.application(UIApplication.shared, open: context.url, options: options)
+        }
+    }
+
+    func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
+        _ = ApplicationDelegateProxy.shared.application(UIApplication.shared, continue: userActivity,
+                                                       restorationHandler: { _ in })
+    }
+}

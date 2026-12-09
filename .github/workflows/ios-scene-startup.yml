@@ -1,0 +1,103 @@
+name: Diagnose iOS 151 scene startup
+on:
+  push:
+    branches: [codex/ios-151-scene-startup]
+permissions:
+  contents: read
+jobs:
+  startup:
+    runs-on: macos-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [baseline, scene]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.variant == 'baseline' && 'd7d760e891f47b91b47937b383565e894dc032da' || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Require iOS 27 SDK and a matching simulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p scene-results
+          xcodebuild -version | tee scene-results/xcode.txt
+          sdk=$(xcrun --sdk iphonesimulator --show-sdk-version)
+          echo "SDK=$sdk" | tee -a scene-results/xcode.txt
+          if [ "${sdk%%.*}" -lt 27 ]; then echo 'Cannot reproduce the SDK 27 lifecycle assertion using an older SDK'; exit 1; fi
+          xcrun simctl list devices available -j > scene-results/devices.json
+          python3 - <<'PY'
+          import json,os
+          d=json.load(open('scene-results/devices.json'))
+          found=[v for k,vs in d['devices'].items() if 'iOS-27-' in k or k.endswith('iOS-27') for v in vs if v['name'].startswith('iPhone')]
+          assert found, 'An available iOS 27 iPhone runtime is required; do not substitute another OS'
+          with open(os.environ['GITHUB_ENV'],'a') as f:f.write('SCENE_DEVICE='+found[0]['udid']+'\n')
+          PY
+      - name: Prepare isolated application assets
+        run: |
+          npm ci
+          node - <<'JS'
+          const fs=require('fs');const p='config.js';
+          // Fresh synthetic simulator: no production API calls or user accounts.
+          fs.writeFileSync(p,fs.readFileSync(p,'utf8').replaceAll('https://api.turtleworld.cn','https://native-startup.invalid'));
+          JS
+          npm run build
+          npx cap sync ios
+          node scripts/configure-ios-local-plugins.js
+      - name: Compile unsigned simulator application
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug -sdk iphonesimulator -destination "id=$SCENE_DEVICE" -derivedDataPath build/scene-qa CODE_SIGNING_ALLOWED=NO build > scene-results/build.log 2>&1 || { tail -n 100 scene-results/build.log; exit 1; }
+      - name: Launch and retain native crash evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcrun simctl boot "$SCENE_DEVICE" || true
+          xcrun simctl bootstatus "$SCENE_DEVICE" -b
+          xcrun simctl install "$SCENE_DEVICE" build/scene-qa/Build/Products/Debug-iphonesimulator/App.app
+          set +e
+          xcrun simctl launch --terminate-running-process "$SCENE_DEVICE" com.turtlekeeper.app > scene-results/launch.txt 2>&1
+          echo "$?" > scene-results/launch.exit.txt
+          set -e
+          sleep 15
+          xcrun simctl spawn "$SCENE_DEVICE" launchctl list > scene-results/processes.txt
+          xcrun simctl spawn "$SCENE_DEVICE" log show --last 2m --style compact --predicate 'process == "App" OR eventMessage CONTAINS "UIScene"' > scene-results/system.log 2>&1 || true
+          xcrun simctl io "$SCENE_DEVICE" screenshot scene-results/screenshot.png || true
+          python3 - <<'PY'
+          from pathlib import Path
+          import shutil,os
+          roots=[Path.home()/'Library/Logs/DiagnosticReports',Path.home()/'Library/Developer/CoreSimulator/Devices'/os.environ['SCENE_DEVICE']/'data/Library/Logs/CrashReporter']
+          for folder in roots:
+              for p in folder.glob('App*.ips'):
+                  shutil.copy2(p,Path('scene-results')/p.name)
+          PY
+      - name: Compare baseline failure and candidate startup
+        env:
+          VARIANT: ${{ matrix.variant }}
+        run: |
+          python3 - <<'PY'
+          import json,os,re
+          from pathlib import Path
+          root=Path('scene-results')
+          lines=(root/'processes.txt').read_text().splitlines()
+          alive=any(re.match(r'^\s*[1-9]\d*\s',s) and 'com.turtlekeeper.app' in s for s in lines)
+          reports='\n'.join(p.read_text(errors='replace') for p in root.glob('*.ips'))
+          scene_assert=bool(re.search(r'EvaluateRuntimeIssue\w*ForNoSceneLifecycleAdoption',reports+(root/'system.log').read_text(errors='replace')))
+          result={'variant':os.environ['VARIANT'],'aliveAfter15Seconds':alive,'sceneLifecycleAssertion':scene_assert,'nativeDevice':False}
+          (root/'result.json').write_text(json.dumps(result,indent=2))
+          print(json.dumps(result))
+          if os.environ['VARIANT']=='baseline':
+              assert not alive and scene_assert, 'Must reproduce the specific native lifecycle assertion before attributing this incident to it'
+          else:
+              assert alive, 'Candidate must remain running on the iOS 27 simulator'
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-scene-${{ matrix.variant }}
+          path: scene-results/
