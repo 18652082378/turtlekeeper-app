@@ -6,8 +6,10 @@ permissions:
   contents: read
 jobs:
   startup:
-    runs-on: macos-latest
+    runs-on: xcode-27
     timeout-minutes: 25
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     strategy:
       fail-fast: false
       matrix:
@@ -28,13 +30,15 @@ jobs:
           xcodebuild -version | tee scene-results/xcode.txt
           sdk=$(xcrun --sdk iphonesimulator --show-sdk-version)
           echo "SDK=$sdk" | tee -a scene-results/xcode.txt
-          if [ "${sdk%%.*}" -lt 27 ]; then echo 'Cannot reproduce the SDK 27 lifecycle assertion using an older SDK'; exit 1; fi
+          if [ "${sdk%%.*}" -lt 27 ]; then echo "::error title=Wrong SDK::Requires iOS 27 SDK; actual SDK=$sdk, developer=$DEVELOPER_DIR"; exit 1; fi
           xcrun simctl list devices available -j > scene-results/devices.json
           python3 - <<'PY'
           import json,os
           d=json.load(open('scene-results/devices.json'))
           found=[v for k,vs in d['devices'].items() if 'iOS-27-' in k or k.endswith('iOS-27') for v in vs if v['name'].startswith('iPhone')]
-          assert found, 'An available iOS 27 iPhone runtime is required; do not substitute another OS'
+          if not found:
+              print('::error title=Missing iOS 27 runtime::Available runtime keys: '+', '.join(d['devices']))
+              raise SystemExit(1)
           with open(os.environ['GITHUB_ENV'],'a') as f:f.write('SCENE_DEVICE='+found[0]['udid']+'\n')
           PY
       - name: Prepare isolated application assets
