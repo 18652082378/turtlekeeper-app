@@ -1,9 +1,19 @@
-# iOS 1.2.6 (152)
+# iOS 1.2.6（152）启动兼容热修复
 
-Emergency launch compatibility fix following build 151. Built from the frozen 151 source plus the Scene lifecycle fix; 149/150/151 remain frozen.
+## 更新内容
 
-Native diagnostic: https://github.com/18652082378/turtlekeeper-app/actions/runs/48269649248
+修复新系统上因旧窗口启动方式导致的启动闪退，改用单 Scene 加载现有主页面。保留通知注册、链接代理和键盘窗口访问，不修改档案、图片、成长记录、登录及云同步逻辑。1.2.5 已发布，本次采用新版本 1.2.6（152）。
 
-The baseline job succeeds only when it reproduces the specific missing-Scene native assertion. The candidate job succeeds only when the app remains running. This does not prove all five reported users share the same root cause, since their OS versions are unknown.
+可用于商店的更新说明：修复部分 iPhone 在新系统上打开应用即退出的问题，提高启动兼容性。
 
-Final native UI/compatibility checks and local full mobile gate are pending. No device smoothness claim or production deployment yet.
+## 验证
+
+本地完整发布检查通过（退出码 0），包含 593 个共享资源、880 项 iOS/WebKit 和 2640 项 Android/Chromium 布局检查，以及既有保存、草稿、键盘和导航测试。更新说明在两种浏览器内通过。
+
+原生对照与兼容性检查：https://github.com/18652082378/turtlekeeper-app/actions/runs/48280813337 。三项全部通过：151 在 iOS 27 复现指定的缺少 Scene 生命周期异常；152 在 iOS 26 和 27 上通过页面显示、系统键盘输入、前后台返回保留文字、再次冷启动。测试为隔离模拟器，API 改为 .invalid，未操作生产账号。iOS 26 用 Xcode 26.6，iOS 27 用 Xcode 27.2。
+
+尚未取得五位用户的系统版本，不能据此保证他们全部属于同一原因。尚未验收受影响真机、通知点击、内购和真实 Universal Link 交接；不承诺所有真机无卡顿。
+
+## 发布状态
+
+源码和检查已完成；签名打包、上传 App Store Connect 尚待执行。

@@ -3,17 +3,64 @@
   "build": 152,
   "baseVersion": "1.2.5",
   "baseBuild": 151,
-  "checkedAt": "2026-12-09T10:02:07.552Z",
+  "checkedAt": "2026-12-09T10:51:14.643Z",
+  "sourceFiles": 1280,
+  "sourceIntegrity": "SHA-256 manifest supplied; frozen 151 source unchanged",
+  "sharedWebAssets": 593,
+  "bundledSpeciesPhotos": 391,
   "mobileValidation": {
-    "status": "running"
-  },
-  "nativeDiagnostic": {
-    "run": 48269649248,
-    "baseline": "specific no-Scene assertion reproduced on iOS 27",
-    "candidate": "alive after 15 seconds",
+    "status": "passed",
+    "exitCode": 0,
+    "command": "node scripts/check-mobile-release.cjs",
+    "host": "Windows",
+    "log": "output-152-mobile-check.log",
+    "iosPackagedLayouts": 880,
+    "androidPackagedLayouts": 2640,
     "nativeDevice": false
   },
-  "nativeUIValidation": "pending",
+  "iosResourceVerification": "passed",
+  "mobileParity": "passed",
+  "releaseNotesValidation": {
+    "webkit": "passed in full gate",
+    "chromium": "passed",
+    "log": "output-152-notes-chromium.log"
+  },
+  "nativeDiagnostic": {
+    "run": 48280813337,
+    "url": "https://github.com/18652082378/turtlekeeper-app/actions/runs/48280813337",
+    "testedCommit": "693d9b1bb06737510ddfebd3d973698597241bdd",
+    "status": "passed",
+    "observedAt": "2026-12-09T10:51:14.642Z",
+    "evidence": "native-final-run.html",
+    "baseline": {
+      "job": 148222575242,
+      "status": "passed",
+      "meaning": "Original 151 exits and the specific missing-Scene lifecycle assertion is present"
+    },
+    "ios26": {
+      "job": 148222575197,
+      "sdk": "Xcode 26.6",
+      "status": "passed"
+    },
+    "ios27": {
+      "job": 148222574577,
+      "sdk": "Xcode 27.2",
+      "status": "passed"
+    },
+    "uiScope": [
+      "real Capacitor WebView renders",
+      "native keyboard opens and types",
+      "background and foreground preserve current input",
+      "repeated cold launch renders"
+    ],
+    "nativeDevice": false
+  },
   "cloudBuild": null,
-  "uploaded": false
+  "uploaded": false,
+  "limitations": [
+    "No affected-user device/OS version was supplied, so these tests do not establish that all five reports have the same cause.",
+    "Native smoke tests use fresh simulators and a .invalid API endpoint, not production accounts.",
+    "iOS 26 and 27 tests use their respective SDKs. No native-device smoothness claim.",
+    "Signed Codemagic archive and App Store Connect upload are still pending."
+  ]
 }
