@@ -31,6 +31,24 @@ function verify(overrides = {}, native = false) {
 
 check('current source and web resources validate without writes', () => verify());
 check('current native resources and plugins validate without writes', () => verify({}, true));
+for (const [name, change, error] of [
+  ['missing Scene manifest', info => { delete info.UIApplicationSceneManifest; }, /Scene/],
+  ['incorrect delegate', info => { info.UIApplicationSceneManifest.UISceneConfigurations.UIWindowSceneSessionRoleApplication[0].UISceneDelegateClassName = 'MissingDelegate'; }, /delegate class/],
+  ['incorrect storyboard', info => { info.UIApplicationSceneManifest.UISceneConfigurations.UIWindowSceneSessionRoleApplication[0].UISceneStoryboardFile = 'Missing'; }, /Main storyboard/],
+  ['legacy window ownership', info => { info.UIMainStoryboardFile = 'Main'; }, /Legacy/],
+  ['multiple windows', info => { info.UIApplicationSceneManifest.UIApplicationSupportsMultipleScenes = true; }, /one app window/]
+]) {
+  check(`${name} is rejected before an archive is uploaded`, () => {
+    const plist = load('plist'), file = 'ios/App/App/Info.plist';
+    const info = plist.parse(read(file)); change(info);
+    assert.throws(() => verify({ [file]: plist.build(info) }), error);
+  });
+}
+for (const [name, file, value, error] of [
+  ['absent Scene implementation', 'ios/App/App/AppDelegate.swift', read('ios/App/App/AppDelegate.swift').replace('class SceneDelegate:', 'class MissingDelegate:'), /Scene delegate is missing/],
+  ['uncompiled Scene source', 'ios/App/App.xcodeproj/project.pbxproj', read('ios/App/App.xcodeproj/project.pbxproj').replace(/^\s*[A-F0-9]+ \/\* AppDelegate.swift in Sources \*\/,\r?\n/m, ''), /not compiled/],
+  ['unbundled Scene storyboard', 'ios/App/App.xcodeproj/project.pbxproj', read('ios/App/App.xcodeproj/project.pbxproj').replace(/^\s*[A-F0-9]+ \/\* Main.storyboard in Resources \*\/,\r?\n/m, ''), /not bundled/]
+]) check(`${name} is rejected`, () => assert.throws(() => verify({ [file]: value }), error));
 for (const file of ['assets/ui-system.css', 'assets/ui-experience.js', 'privacy.html']) {
   check(`stale web ${file} is rejected`, () => assert.throws(() => verify({ [`www/${file}`]: 'stale release fixture' }), /[Ss]tale|differs/));
 }

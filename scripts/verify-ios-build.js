@@ -13,6 +13,22 @@ assert.match(read('ios/App/App/TurtleEdgeBackPlugin.swift'), /keyboardWillChange
 assert.match(read('ios/App/App/TurtleEdgeBackPlugin.swift'), /keyboardAnimationDurationUserInfoKey/, 'Keyboard motion must use the native animation duration');
 assert.match(read('app.js'), /turtle-native-keyboard-frame/, 'Native keyboard frame geometry must reach the UI');
 const project = read("ios/App/App.xcodeproj/project.pbxproj");
+// A successful Xcode archive alone does not prove the app can launch: SDK 27
+// requires scene adoption. Check the storyboard and the compiled delegate too.
+const info = plist.parse(read('ios/App/App/Info.plist'));
+const scenes = info.UIApplicationSceneManifest;
+assert.equal(scenes?.UIApplicationSupportsMultipleScenes, false, 'Keep one app window in the Scene lifecycle');
+const sceneConfigs = scenes?.UISceneConfigurations?.UIWindowSceneSessionRoleApplication;
+assert.equal(sceneConfigs?.length, 1, 'Missing or ambiguous application Scene configuration');
+assert.equal(sceneConfigs[0].UISceneDelegateClassName, '$(PRODUCT_MODULE_NAME).SceneDelegate', 'Incorrect Scene delegate class');
+assert.equal(sceneConfigs[0].UISceneStoryboardFile, 'Main', 'Scene must load the existing Main storyboard');
+assert.ok(!Object.hasOwn(info, 'UIMainStoryboardFile'), 'Legacy app storyboard must not own the Scene window');
+assert.match(read('ios/App/App/AppDelegate.swift'), /class SceneDelegate:\s*UIResponder,\s*UIWindowSceneDelegate/, 'Scene delegate is missing from the compiled AppDelegate source');
+assert.match(read('ios/App/App/Base.lproj/Main.storyboard'), /customClass="CAPBridgeViewController"\s+customModule="Capacitor"/, 'Scene storyboard must load the Capacitor bridge');
+const compiledSources = project.slice(project.indexOf('/* Begin PBXSourcesBuildPhase section */'), project.indexOf('/* End PBXSourcesBuildPhase section */'));
+assert.ok(compiledSources.includes('AppDelegate.swift in Sources'), 'Scene delegate source is not compiled');
+const sceneResources = project.slice(project.indexOf('/* Begin PBXResourcesBuildPhase section */'), project.indexOf('/* End PBXResourcesBuildPhase section */'));
+assert.ok(sceneResources.includes('Main.storyboard in Resources'), 'Scene storyboard is not bundled');
 const versions = [...project.matchAll(/MARKETING_VERSION\s*=\s*([^;]+);/g)].map(match => match[1].trim());
 const builds = [...project.matchAll(/CURRENT_PROJECT_VERSION\s*=\s*(\d+);/g)].map(match => Number(match[1]));
 // User-supplied 龟友手账 artwork, exported as an opaque 1024px icon.

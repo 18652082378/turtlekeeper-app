@@ -6,14 +6,18 @@ permissions:
   contents: read
 jobs:
   startup:
-    runs-on: xcode-27
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 25
     env:
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      DEVELOPER_DIR: ${{ matrix.developer }}
+      SCENE_OS_MAJOR: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        variant: [baseline, scene]
+        include:
+          - {variant: baseline, runner: xcode-27, developer: /Applications/Xcode_27.2.app/Contents/Developer, os: 27}
+          - {variant: scene, runner: xcode-27, developer: /Applications/Xcode_27.2.app/Contents/Developer, os: 27}
+          - {variant: scene26, runner: macos-26, developer: /Applications/Xcode_26.6.app/Contents/Developer, os: 26}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -22,7 +26,7 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      - name: Require iOS 27 SDK and a matching simulator
+      - name: Require the selected SDK and a matching simulator
         shell: bash
         run: |
           set -euo pipefail
@@ -30,14 +34,15 @@ jobs:
           xcodebuild -version | tee scene-results/xcode.txt
           sdk=$(xcrun --sdk iphonesimulator --show-sdk-version)
           echo "SDK=$sdk" | tee -a scene-results/xcode.txt
-          if [ "${sdk%%.*}" -lt 27 ]; then echo "::error title=Wrong SDK::Requires iOS 27 SDK; actual SDK=$sdk, developer=$DEVELOPER_DIR"; exit 1; fi
+          if [ "${sdk%%.*}" -lt "$SCENE_OS_MAJOR" ]; then echo "::error title=Wrong SDK::Requires iOS $SCENE_OS_MAJOR SDK; actual SDK=$sdk, developer=$DEVELOPER_DIR"; exit 1; fi
           xcrun simctl list devices available -j > scene-results/devices.json
           python3 - <<'PY'
           import json,os
           d=json.load(open('scene-results/devices.json'))
-          found=[v for k,vs in d['devices'].items() if 'iOS-27-' in k or k.endswith('iOS-27') for v in vs if v['name'].startswith('iPhone')]
+          major=os.environ['SCENE_OS_MAJOR']
+          found=[v for k,vs in d['devices'].items() if 'iOS-'+major+'-' in k or k.endswith('iOS-'+major) for v in vs if v['name'].startswith('iPhone')]
           if not found:
-              print('::error title=Missing iOS 27 runtime::Available runtime keys: '+', '.join(d['devices']))
+              print('::error title=Missing selected iOS runtime::Available runtime keys: '+', '.join(d['devices']))
               raise SystemExit(1)
           with open(os.environ['GITHUB_ENV'],'a') as f:f.write('SCENE_DEVICE='+found[0]['udid']+'\n')
           PY
@@ -100,6 +105,13 @@ jobs:
           else:
               assert alive, 'Candidate must remain running on the iOS 27 simulator'
           PY
+      - name: Native window keyboard and foreground smoke test
+        if: matrix.variant != 'baseline'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ruby scripts/prepare-scene-ui-test.rb
+          xcodebuild test -project ios/App/App.xcodeproj -scheme SceneStartupUITests -configuration Debug -sdk iphonesimulator -destination "id=$SCENE_DEVICE" -derivedDataPath build/scene-qa -resultBundlePath scene-results/native-ui.xcresult CODE_SIGNING_ALLOWED=NO > scene-results/native-ui.log 2>&1 || { tail -n 100 scene-results/native-ui.log; exit 1; }
       - uses: actions/upload-artifact@v4
         if: always()
         with:

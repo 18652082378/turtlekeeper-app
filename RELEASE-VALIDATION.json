@@ -1,35 +1,19 @@
 {
-  "version": "1.2.5",
-  "build": 151,
-  "androidVersion": "1.2.4",
-  "androidBuild": 29,
-  "checkedAt": "2026-12-05T07:25:59.909Z",
-  "sourceFiles": 1274,
-  "sourceIntegrity": "SHA-256 manifest supplied",
-  "baseCommit": "baf7b788c1b8a0b3df0095ea4738f029226bab09",
-  "iosResourceVerification": "passed",
-  "mobileParity": "passed",
-  "sharedWebAssets": 593,
-  "bundledSpeciesPhotos": 391,
+  "version": "1.2.6",
+  "build": 152,
+  "baseVersion": "1.2.5",
+  "baseBuild": 151,
+  "checkedAt": "2026-12-09T10:02:07.552Z",
   "mobileValidation": {
-    "status": "passed",
-    "exitCode": 0,
-    "command": "node scripts/check-mobile-release.cjs",
-    "host": "Windows",
-    "log": "../input-motion-150/151-final-full-check.log",
-    "iosPackagedLayouts": 880,
-    "androidPackagedLayouts": 2640,
-    "sharedAssets": 593,
-    "nativeInputGeometry": "passed in WebKit and Chromium at 280/390/720px",
-    "packagedChromiumTiming": "passed on iOS and Android with REQUIRE_INPUT_TIMING=1",
-    "macOSStrictTiming": "required by Codemagic; not yet run for 151",
+    "status": "running"
+  },
+  "nativeDiagnostic": {
+    "run": 48269649248,
+    "baseline": "specific no-Scene assertion reproduced on iOS 27",
+    "candidate": "alive after 15 seconds",
     "nativeDevice": false
   },
+  "nativeUIValidation": "pending",
   "cloudBuild": null,
-  "nativeSwiftRegression": "native source unchanged from 150; 151 Mac build not run",
-  "nativeIosCompilation": false,
-  "nativeDeviceTest": false,
-  "signedPackageBuilt": false,
-  "appStoreConnectUploaded": false,
-  "productionDeployed": false
+  "uploaded": false
 }

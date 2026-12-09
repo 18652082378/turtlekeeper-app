@@ -21,6 +21,18 @@ const root = path.resolve(__dirname, '..');
     finally { await ctx.close(); }
   }
   try {
+    await check('1.2.6 explains the startup hotfix once and retains existing data', async (page, setup) => {
+      await setup({ seen: '1.2.5' });
+      await page.evaluate(() => { localStorage.setItem('release-existing-draft', 'retained'); TurtleReleaseNotes.start({ version: '1.2.6' }); });
+      const dialog = page.locator('.release-notes-dialog');
+      assert.match(await dialog.innerText(), /龟友手账 1\.2\.6/);
+      assert.match(await dialog.innerText(), /启动闪退/);
+      await page.getByRole('button', { name: '我知道了' }).click();
+      assert.equal(await page.evaluate(() => localStorage.getItem('release-existing-draft')), 'retained');
+      await setup();
+      await page.evaluate(() => TurtleReleaseNotes.start({ version: '1.2.6' }));
+      assert.equal(await dialog.count(), 0);
+    });
     await check('1.2.5 explains bulk measurements and returning to the dashboard once after upgrade', async (page, setup) => {
       await setup({ seen: '1.2.4' });
       await page.evaluate(() => TurtleReleaseNotes.start({ version: '1.2.5' }));
