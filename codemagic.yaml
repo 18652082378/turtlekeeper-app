@@ -27,7 +27,7 @@ workflows:
       events:
         - tag
       tag_patterns:
-        - pattern: 'ios-1.2.6-152'
+        - pattern: 'ios-1.2.7-153'
           include: true
     instance_type: mac_mini_m2
     max_build_duration: 60

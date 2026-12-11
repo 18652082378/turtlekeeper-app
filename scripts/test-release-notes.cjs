@@ -21,6 +21,20 @@ const root = path.resolve(__dirname, '..');
     finally { await ctx.close(); }
   }
   try {
+    await check('1.2.7 explains separate musk species without claiming archive migration', async (page, setup) => {
+      await setup({ seen: '1.2.6' });
+      await page.evaluate(() => { localStorage.setItem('release-existing-draft', 'retained'); TurtleReleaseNotes.start({ version: '1.2.7' }); });
+      const dialog=page.locator('.release-notes-dialog');
+      const content=await dialog.innerText();
+      assert.match(content,/龟友手账 1\.2\.7/);
+      assert.match(content,/恢复麝香蛋龟独立品种/);
+      assert.match(content,/纠正果核蛋龟资料/);
+      assert.match(content,/不自动更改原有品种/);
+      await page.getByRole('button',{name:'我知道了'}).click();
+      assert.equal(await page.evaluate(()=>localStorage.getItem('release-existing-draft')),'retained');
+      await page.evaluate(()=>TurtleReleaseNotes.start({version:'1.2.7'}));
+      assert.equal(await dialog.count(),0);
+    });
     await check('1.2.6 explains the startup hotfix once and retains existing data', async (page, setup) => {
       await setup({ seen: '1.2.5' });
       await page.evaluate(() => { localStorage.setItem('release-existing-draft', 'retained'); TurtleReleaseNotes.start({ version: '1.2.6' }); });
