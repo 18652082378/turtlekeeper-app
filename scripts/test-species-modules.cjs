@@ -41,6 +41,42 @@ const customCode = 'CUS-11111111-1111-4111-8111-111111111111';
       try { await reset(); await run(); results.push({name,pass:true}); console.log('PASS '+name); }
       catch(e) { results.push({name,pass:false,error:e.message}); console.error('FAIL '+name+': '+e.message); }
     }
+    await check('musk and striped mud turtles remain separately searchable and selectable',async()=>{
+      const original = await page.evaluate(()=>JSON.stringify(state.turtles));
+      const identities = await page.evaluate(()=>({
+        fruit: speciesByCode('GHG').scientific,
+        musk: speciesByCode('MXD').scientific,
+        muskName: speciesByCode('MXD').name,
+        oldMusk: ['MSG','PMG'].map(code=>speciesByCode(code).code),
+        mud: ['BWN','TNG'].map(code=>speciesByCode(code).code),
+        names: speciesList.map(item=>item.scientific).filter(Boolean)
+      }));
+      assert.equal(identities.fruit,'Kinosternon baurii');
+      assert.equal(identities.musk,'Sternotherus odoratus');
+      assert.equal(identities.muskName,'麝香蛋龟');
+      assert.deepEqual(identities.oldMusk,['MXD','MXD']);
+      assert.deepEqual(identities.mud,['GHG','GHG']);
+      assert.equal(new Set(identities.names).size,identities.names.length);
+      await page.evaluate(()=>setState({page:'species'},{skipSave:true}));
+      for (const [query,code] of [['麝香蛋龟','MXD'],['普通麝香龟','MXD'],['果核','GHG'],['条纹泥龟','GHG']]) {
+        await page.locator('[data-species-search]').fill(query);
+        const rows=page.locator('.species-row:visible');
+        assert.equal(await rows.count(),1,query);
+        assert.equal(await rows.locator('[data-add-species]').getAttribute('data-add-species'),code);
+        const img=rows.locator('img');
+        await img.scrollIntoViewIfNeeded();
+        await page.waitForFunction(el=>el.complete && el.naturalWidth>0,await img.elementHandle());
+      }
+      await page.locator('[data-species-search]').fill('麝香蛋龟');
+      await page.locator('[data-add-species="MXD"]').click();
+      await page.evaluate(()=>setState({page:'add'},{skipSave:true}));
+      const select=page.locator('#turtleForm [name="speciesCode"]');
+      await select.selectOption('MXD');
+      assert.equal(await select.locator('option:checked').textContent(),'麝香蛋龟 · MXD');
+      await select.selectOption('GHG');
+      assert.equal(await select.locator('option:checked').textContent(),'果核蛋龟 · GHG');
+      assert.equal(await page.evaluate(()=>JSON.stringify(state.turtles)),original,'Looking up species must not rewrite saved archives');
+    });
     async function chooseArchive(form, name) {
       await page.locator(form + ' .archive-directory-trigger').click();
       await page.locator('[data-directory-search]').fill(name);
