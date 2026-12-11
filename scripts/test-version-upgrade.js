@@ -24,8 +24,17 @@ const normalize = data => JSON.parse(JSON.stringify(ctx.normalizeAccountData(dat
 const old = createLegacyData();
 const pristine = JSON.stringify(old);
 const migrated = normalize(old);
-assert.deepEqual(normalize({ keptSpecies: ['MSG', 'GHG', 'HMG', 'OLD-MISSING'] }).keptSpecies,
-  ['GHG', 'HMG', 'OLD-MISSING'], 'legacy species codes remain usable and canonical favorites are deduplicated');
+assert.deepEqual(normalize({ keptSpecies: ['MSG', 'GHG', 'MXD', 'PMG', 'BWN', 'TNG', 'HMG', 'OLD-MISSING'] }).keptSpecies,
+  ['MXD', 'GHG', 'HMG', 'OLD-MISSING'], 'musk and mud species stay distinct while synonyms deduplicate and unknown codes survive');
+const speciesArchives = { turtles: [
+  { id: 'legacy-musk', code: '旧麝香', speciesCode: 'MSG', speciesName: '麝香蛋龟' },
+  { id: 'legacy-fruit', code: '旧果核', speciesCode: 'GHG', speciesName: '果核蛋龟' },
+  { id: 'legacy-mud', code: '旧条纹', speciesCode: 'BWN', speciesName: '斑纹泥龟' }
+] };
+const speciesBackup=JSON.stringify(speciesArchives);
+const upgradedSpecies=normalize(speciesArchives);
+assert.deepEqual(upgradedSpecies.turtles.map(t=>[t.id,t.speciesCode,t.speciesName]),speciesArchives.turtles.map(t=>[t.id,t.speciesCode,t.speciesName]),'catalog correction must not silently rewrite historical archive identity or stored label');
+assert.equal(JSON.stringify(speciesArchives),speciesBackup,'species upgrade retains the original source backup');
 assert.equal(JSON.stringify(old), pristine, 'migration never mutates its source backup');
 assert.deepEqual(migrated.turtles.map(t => t.id), old.turtles.map(t => t.id));
 assert.equal(batches.group(migrated.turtles).length, 3, '500 purchases and old hatch dates 3+2 become three rows');
